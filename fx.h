@@ -1,0 +1,15 @@
+/* FMM-O))) Vibe port: audio-in channel + extra FX (wrapper around the engine).
+ * Input: level -> tone -> cabinet IR (quarter-rate convolution) dry/wet ->
+ * wah -> modulated filter -> vibrato bus. Master sends: shimmer (octave-up
+ * feedback pitch shift), granular reverb cloud, reverse delay. Plus a small
+ * wrapper drone layer (fundamental + fifth) for the DRONE page.
+ * All extra FX are depth-controlled: 0 = true bypass. Sends run at sr/4. */
+#pragma once
+typedef struct {
+  float in_lvl, in_ir, in_slot;
+  float wah_dep, wah_rate, mod_dep, mod_rate, vib_amt;
+  float shim, gran, revdly;
+  float drone_amt, fund_midi, sub_div;   /* sub_div 1 or 2 */
+} fx_params_t;
+void fx_init(float sr);
+void fx_block(const float *inl, const float *inr, float *l, float *r, int frames, const fx_params_t *p);
