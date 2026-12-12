@@ -890,11 +890,13 @@ static void a_apply_ipar(int inst)
   }
   drone_set_solo_params(b);
 }
-static int b_last = -1, b_muted;
-static void a_s2_key(int midi, float vel)   /* physical-key Solo B: same key again fades it out */
+static int b_last_k = -1, b_last_midi = -1, b_muted;
+static void a_s2_key_k(int k, float vel)   /* physical-key Solo B: same KEY again fades it out (key-based, octave-proof) */
 {
-  if (midi == b_last && !b_muted) { b_muted = 1; s2_note_off(midi); }
-  else { b_last = midi; b_muted = 0; s2_note_on(midi, vel); }
+  int oct = (int)(vibe_param_get(P_SOLOCT) + 0.5f);
+  int midi = 59 + k + 12 * oct;
+  if (k == b_last_k && !b_muted) { b_muted = 1; s2_note_off(b_last_midi); }
+  else { b_last_k = k; b_last_midi = midi; b_muted = 0; s2_note_on(midi, vel); }
 }
 static void a_dispatch(const qev_t *q)
 {
@@ -924,16 +926,15 @@ static void a_dispatch(const qev_t *q)
     else { a_somut = 0; drone_set_solo_mute(0); }
     break;
   case Q_S2ON:
-    b_last = q->id; b_muted = 0;
+    b_last_k = -2; b_last_midi = q->id; b_muted = 0;
     s2_note_on(q->id, q->val);
     break;
   case Q_S2OFF:
     s2_note_off(q->id);
     break;
   case Q_S2KEY: { /* legacy shift+pad path (no longer queued from pads) */
-    int oct = (int)(vibe_param_get(P_SOLOCT) + 0.5f);
     int slot = q->id - 12;
-    if (slot >= 0 && slot < 4) a_s2_key(59 + PAD_SOLO[slot] + 12 * oct, q->val);
+    if (slot >= 0 && slot < 4) a_s2_key_k(PAD_SOLO[slot], q->val);
     break;
   }
   case Q_KEYON: /* physical keyboard: <48 Solo A key, >=48 Solo B key */
@@ -942,8 +943,7 @@ static void a_dispatch(const qev_t *q)
       a_solo_key(k);
     } else {
       int k = q->id - 48; if (k < 0) k = 0; if (k > 12) k = 12;
-      int oct = (int)(vibe_param_get(P_SOLOCT) + 0.5f);
-      a_s2_key(59 + k + 12 * oct, q->val);
+      a_s2_key_k(k, q->val);
     }
     break;
   case Q_CHMUTE:
