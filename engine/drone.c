@@ -265,7 +265,7 @@ static float fuzz_sub_phase;   /* FUZZ DOOM clean sub layer (EW rule: fundamenta
 static float chorus_phase;     /* MDB CLEAN chorus LFO (0.85 Hz detune sweep) */
 /* solo delay: mono ring at half rate (22050 Hz), tapped post-cabinet */
 #define DLY_N 4851u   /* 0.44 s max at quarter rate (11025 Hz) */
-static int16_t dly_buf[DLY_N];
+static float dly_buf[DLY_N];   /* Vibe port: float ring (was int16 scale 9000) */
 static uint32_t dly_wr;
 static float dly_lp, dly_in_acc, dly_tap_cur;
 static uint8_t dly_phase;
@@ -418,7 +418,7 @@ static float air_lp_l, air_lp_r, level_env;
 #define AIR_FIXED 0.22f   /* internal room-air amount (K3 density scales it); reduced: air wash dominated the E.BASS drone (user report) */
 static uint32_t rng_state = 0x2545F491u;
 #define AIR_N 4096u
-static int16_t air_buf[2][AIR_N];   /* int16 via sat16 scale 6000 (was float: 16 KB RAM freed for core-2 job buffers) */
+static float air_buf[2][AIR_N];   /* Vibe port: float ring (FM-1 int16 scale 6000: staircase crackle as air feedback rises) */
 static uint32_t air_w;
 
 /* feedback-delay-network reverb (replaces granular, lighter on core 1 and
@@ -2004,12 +2004,12 @@ PLAT_RAM_CODE void drone_render(float *lr, uint32_t n)   /* RAM-resident audio p
                         if (tap < 1u) tap = 1u;
                         if (tap >= DLY_N) tap = DLY_N - 1u;
                         uint32_t rd = dly_wr >= tap ? dly_wr - tap : dly_wr + (DLY_N - tap);
-                        float rdv = (float)dly_buf[rd] * (1.0f / 9000.0f);
-                        int32_t q;
+                        float rdv = dly_buf[rd];
+                        float dv;
                         dly_lp += (rdv - dly_lp) * 0.45f;
                         fb = (solo_inst == DRONE_MDB_CLEAN_INST) ? 0.58f : 0.38f;   /* MDB: longer river repeats (fb raised) */
-                        q = (int32_t)((in2 + fb * dly_lp) * 9000.0f);
-                        dly_buf[dly_wr] = (int16_t)(q > 32767 ? 32767 : q < -32768 ? -32768 : q);
+                        dv = in2 + fb * dly_lp;
+                        dly_buf[dly_wr] = dv > 3.5f ? 3.5f : dv < -3.5f ? -3.5f : dv;
                         if (++dly_wr >= DLY_N) dly_wr = 0;
                     }
                     yso += dly_lp * dly_wet_blk * fade_so;   /* muted solo: no delay repeats outlive the fade */
@@ -2062,15 +2062,15 @@ PLAT_RAM_CODE void drone_render(float *lr, uint32_t n)   /* RAM-resident audio p
             idx_l = 2430.0f;   /* static delays: a fixed body resonance, no sweeping modulation */
             idx_r = 2690.0f;
             il = (uint32_t)idx_l; ir = (uint32_t)idx_r;
-            rd_l = (float)air_buf[0][(air_w + AIR_N - il) & (AIR_N - 1u)] * (1.0f / 6000.0f);
-            rd_r = (float)air_buf[1][(air_w + AIR_N - ir) & (AIR_N - 1u)] * (1.0f / 6000.0f);
+            rd_l = air_buf[0][(air_w + AIR_N - il) & (AIR_N - 1u)];
+            rd_r = air_buf[1][(air_w + AIR_N - ir) & (AIR_N - 1u)];
             air_lp_l += (rd_l - air_lp_l) * c_airlp;
             air_lp_r += (rd_r - air_lp_r) * c_airlp;
-            air_buf[0][air_w] = sat16(yl * g_l + air_fb * air_lp_l);
-            air_buf[1][air_w] = sat16(yr * g_r + air_fb * air_lp_r);
+            { float av = yl * g_l + air_fb * air_lp_l; air_buf[0][air_w] = av > 4.0f ? 4.0f : av < -4.0f ? -4.0f : av; }
+            { float av = yr * g_r + air_fb * air_lp_r; air_buf[1][air_w] = av > 4.0f ? 4.0f : av < -4.0f ? -4.0f : av; }
             air_w = (air_w + 1u) & (AIR_N - 1u);
             for (k = 0; k < 2; k++) {
-                float s = (float)air_buf[k][air_w] * (1.0f / 6000.0f);
+                float s = air_buf[k][air_w];
                 if (!(s > -4.0f && s < 4.0f)) {
                     uint32_t j;
                     for (j = 0; j < AIR_N; j++) air_buf[k][j] = 0.0f;
