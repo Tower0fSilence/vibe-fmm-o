@@ -36,6 +36,7 @@ enum {
   P_SHIM, P_GRAN, P_REVDLY, P_DRONEAMT,
   P_S2INST, P_S2VOL, P_S2PAN,
   P_GSIZE, P_GPITCH, P_GSPREAD, P_GDENS, P_GDAMP,
+  P_SATMODE, P_SATDRIVE, P_SATTONE, P_SATMIX,
   P_COUNT
 };
 static const char *const SUBDIV_CH[] = { "F/2", "F/4" };
@@ -43,6 +44,7 @@ static const char *const ONOFF_CH[] = { "OFF", "ON" };
 static const char *const GLIDE_CH[] = { "HIT", "SLIDE" };
 static const char *const OCT_CH[] = { "+0", "+1", "+2" };
 static const char *const S2_CH[] = { "BOW BASS", "REED", "FUZZ LEAD", "PLUCK", "ORGAN 2", "WHALE" };
+static const char *const SAT_CH[] = { "OFF", "TUBE", "FUZZ", "DIODE", "FOLD" };
 static const vibe_param PARAMS[P_COUNT] = {
   { "master", "Master", 0.0f, 1.0f, 0.85f, "", 0, 0 },
   { "chord_vol", "Chord Vol", 0.0f, 1.0f, 1.0f, "", 0, 0 },
@@ -94,6 +96,10 @@ static const vibe_param PARAMS[P_COUNT] = {
   { "gran_spread", "Gran Spread", 0.0f, 1.0f, 0.8f, "", 0, 0 },
   { "gran_density", "Gran Density", 2.0f, 40.0f, 12.0f, "ms", 0, 0 },
   { "gran_damp", "Gran Damp", 0.02f, 0.5f, 0.18f, "", 0, 0 },
+  { "sat_mode", "Sat Algorithm", 0.0f, 4.0f, 0.0f, "", 5, SAT_CH },
+  { "sat_drive", "Sat Drive", 0.0f, 1.0f, 0.45f, "", 0, 0 },
+  { "sat_tone", "Sat Tone", 0.0f, 1.0f, 0.55f, "", 0, 0 },
+  { "sat_mix", "Sat Mix", 0.0f, 1.0f, 0.0f, "", 0, 0 },
 };
 static const char *const GROUPS[P_COUNT] = {
   "OUTPUT", "OUTPUT", "OUTPUT", "AMP", "AMP",
@@ -107,6 +113,7 @@ static const char *const GROUPS[P_COUNT] = {
   "FX", "FX", "FX", "DRONE",
   "SOLO", "SOLO", "OUTPUT",
   "FX", "FX", "FX", "FX", "FX",
+  "FX", "FX", "FX", "FX",
 };
 
 /* ------------------------------------------------------------- control side */
@@ -270,7 +277,9 @@ static int slot_param(int pg, int slot)
     { P_INIR, P_MODDEP, P_VIBAMT, P_GDAMP },
   };
   static const int8_t M2[4] = { P_GSIZE, P_GPITCH, P_GSPREAD, P_GDENS };   /* EXT bank 2: granular reverb */
+  static const int8_t M3[4] = { P_SATDRIVE, P_SATTONE, P_SATMIX, P_SATMODE };   /* EXT bank 3: saturation algorithms */
   if (pg == 6 && bank_[pg] == 2) return M2[slot];
+  if (pg == 6 && bank_[pg] == 3) return M3[slot];
   return bank_[pg] ? M1[pg][slot] : M[pg][slot];
 }
 static const char *slot_name(int pg, int slot, char *buf)
@@ -399,7 +408,7 @@ static void fkey_action(int pg, int f)
     else if (f == 5) bank_[pg] = !bank_[pg];
     break;
   default: /* EXT */
-    if (f == 5) bank_[pg] = (bank_[pg] + 1) % 3;
+    if (f == 5) bank_[pg] = (bank_[pg] + 1) % 4;
     else if (!bank_[pg]) {
       if (f == 0) {
         if (pget(P_INLVL) > 0.01f) { in_prev = pget(P_INLVL); pset(P_INLVL, 0); }
@@ -804,7 +813,9 @@ void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
       fp_sm.drone_amt = v[P_DRONEAMT];
       fp_sm.g_size = v[P_GSIZE]; fp_sm.g_dens_ms = v[P_GDENS]; fp_sm.g_pitch = v[P_GPITCH];
       fp_sm.g_spread = v[P_GSPREAD]; fp_sm.g_damp = v[P_GDAMP];
+      fp_sm.sat_drive = v[P_SATDRIVE]; fp_sm.sat_tone = v[P_SATTONE]; fp_sm.sat_mix = v[P_SATMIX];
     }
+    fp_sm.sat_mode = v[P_SATMODE];
     m_sm += (v[P_MASTER] - m_sm) * cb;
     s2v_sm += (v[P_S2VOL] - s2v_sm) * cb;
     s2p_sm += (v[P_S2PAN] - s2p_sm) * cb;
@@ -824,6 +835,9 @@ void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
     fp_sm.g_pitch += (v[P_GPITCH] - fp_sm.g_pitch) * cb;
     fp_sm.g_spread += (v[P_GSPREAD] - fp_sm.g_spread) * cb;
     fp_sm.g_damp += (v[P_GDAMP] - fp_sm.g_damp) * cb;
+    fp_sm.sat_drive += (v[P_SATDRIVE] - fp_sm.sat_drive) * cb;
+    fp_sm.sat_tone += (v[P_SATTONE] - fp_sm.sat_tone) * cb;
+    fp_sm.sat_mix += (v[P_SATMIX] - fp_sm.sat_mix) * cb;
     fp_sm.in_slot = v[P_INSLOT];
     fp_sm.fund_midi = 28.0f + v[P_FUND];
     fp_sm.sub_div = v[P_SUBDIV];
@@ -845,7 +859,7 @@ static const char *const HELP_CHORD[] = { "ENC 1", "fundamental (engages)", "ENC
 static const char *const HELP_SOLO[] = { "ENC 1", "solo octave", "ENC 2-4", "timbre panel (TONE..)", "F5", "panel bank >", "F1 / F2", "glide / duophonic", "OCT -/+", "solo octave", "F6 / SHIFT+B", "solo B timbre", "KEYS RIGHT / MIDI CH2", "play Solo B", "KEYS LEFT", "Solo A notes", "RETURN", "play page" };
 static const char *const HELP_FX[] = { "ENC 1", "amp saturation", "ENC 2 / 3", "chord / solo reverb", "ENC 4 + F6 bank", "reverb size / damp", "F1", "solo delay on/off", "F5", "reverb size presets", "RETURN", "play page" };
 static const char *const HELP_DRONE[] = { "ENC 1-4", "detune, tremolo, fb fade", "F6 BANK", "air, sub, pans", "F4 / chord key", "engage structure", "GENERATIVE", "slow drift evolves the held chord", "RETURN", "play page" };
-static const char *const HELP_EXT[] = { "ENC 1", "audio-in level (IN 1/2)", "ENC 2-4", "wah, shimmer, granular amount", "F6 BANK", "bank2: granular size/pitch/spread/density", "F1", "input on/off", "DATA", "input IR cabinet", "RETURN", "play page" };
+static const char *const HELP_EXT[] = { "ENC 1", "audio-in level (IN 1/2)", "ENC 2-4", "wah, shimmer, granular amount", "F6 BANK", "bank2 granular, bank3 saturation algorithms", "F1", "input on/off", "DATA", "input IR cabinet", "RETURN", "play page" };
 static const char *const *const HELP_PAGES[7] = { HELP_PLAY, HELP_SOUND, HELP_CHORD, HELP_SOLO, HELP_FX, HELP_DRONE, HELP_EXT };
 static const int HELP_N[7] = { 9, 7, 8, 9, 6, 5, 6 };
 

@@ -39,6 +39,10 @@ the keyboard:
   SIZE/DENSITY/PITCH/SPREAD/DAMP grain controls (EXT page, bank 2 — the
   design the FM-1 couldn't afford CPU for), and reverse delay — plus a
   wrapper drone layer. All extra FX are depth-controlled (0 = bypass).
+  A separate oversampled (2×) saturation section (EXT bank 3) adds four
+  algorithms the FM-1 had no CPU for: TUBE (asymmetric multistage), FUZZ
+  (soft-clip wall + octave-up), DIODE (asymmetric hard clip) and FOLD
+  (wavefolder), each with DRIVE/TONE/MIX.
 
 Every preset and instrument is level-matched to its neighbours; the chord
 section sits at the same loudness as the solo at equal knobs.

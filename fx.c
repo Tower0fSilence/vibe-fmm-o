@@ -142,6 +142,62 @@ static float qstep(float mono, const fx_params_t *p)
   return mono;
 }
 
+/* ---- oversampled saturation section (2x cubic-up, waveshape, pair-average down) ---- */
+typedef struct { float h0, h1, h2, h3, dd0, dd1, lp1, lpo, lpd, t1, t2; int fade, mode_prev; } satst_t;
+static satst_t satst[2];
+static float sat_shape(satst_t *s, float x, const fx_params_t *p, float g)
+{
+  int mode = (int)(p->sat_mode + 0.5f);
+  float y = x;
+  if (mode == 1) {           /* TUBE: asymmetric multistage, even-order warmth */
+    float bias = 0.22f * p->sat_drive;
+    y = vd_tanh(x * g * 0.42f + bias);
+    s->lp1 += (y - s->lp1) * 0.18f;                    /* inter-stage tone (at 2x rate) */
+    y = vd_tanh(s->lp1 * 1.7f - bias * 0.5f) * 0.82f;
+  } else if (mode == 2) {    /* FUZZ: soft-clip wall + AC-coupled octave-up (FZ-2 mechanism) */
+    float hp = x - (s->lpo += (x - s->lpo) * 0.012f);
+    float base = vd_tanh(x * g * 0.38f);
+    float oct = vd_tanh(hp * g * 0.30f);
+    oct = oct < 0 ? -oct : oct;
+    y = base * 0.72f + oct * 0.34f;
+  } else if (mode == 3) {    /* DIODE: asymmetric hard clip (LED-style) + cap smoothing */
+    float c = x * g;
+    float cl = c > 0.55f ? 0.55f : c < -0.30f ? -0.30f : c;
+    s->lpd += (cl - s->lpd) * 0.35f;
+    y = s->lpd * 1.2f;
+  } else if (mode == 4) {    /* FOLD: bounded wavefolder */
+    y = x * g * 0.30f;
+    for (int k = 0; k < 3; k++) {
+      if (y > 1.0f) y = 2.0f - y;
+      else if (y < -1.0f) y = -2.0f - y;
+    }
+    y *= 0.7f;
+  }
+  return flushf_(y);
+}
+static float sat_push(satst_t *s, float x, const fx_params_t *p)
+{
+  float mix = p->sat_mix;
+  if (mix < 0.001f || p->sat_mode < 0.5f) return x;
+  float g = 1.0f + 38.0f * p->sat_drive * p->sat_drive;
+  float dryd = s->dd1; s->dd1 = s->dd0; s->dd0 = x;    /* dry delayed to match wet path latency */
+  float s0 = s->h0, s1 = s->h1, s2 = s->h2, s3 = s->h3;
+  s->h3 = s2; s->h2 = s1; s->h1 = s0; s->h0 = x;
+  /* Catmull-Rom midpoint between s2 and s1 (points s3,s2,s1,s0) */
+  float odd = 0.5f * (2.0f * s2 + (-s3 + s1) * 0.5f + (2.0f * s3 - 5.0f * s2 + 4.0f * s1 - s0) * 0.25f
+               + (-s3 + 3.0f * s2 - 3.0f * s1 + s0) * 0.125f);
+  float w0 = sat_shape(s, s2, p, g);
+  float w1 = sat_shape(s, odd, p, g);
+  float wet = (w0 + w1) * 0.5f;
+  if ((int)(p->sat_mode + 0.5f) != s->mode_prev) { s->mode_prev = (int)(p->sat_mode + 0.5f); s->fade = 240; }
+  if (s->fade > 0) { wet *= 0.35f + 0.65f * (1.0f - (float)s->fade / 240.0f); s->fade--; }   /* mask algorithm-switch transient */
+  float fc = 700.0f * vd_exp2(p->sat_tone * 4.0f);
+  float tc = vd_coef(0.159f / fc, SR);
+  s->t1 += (wet - s->t1) * tc;
+  s->t2 += (s->t1 - s->t2) * tc;
+  return dryd * (1.0f - mix) + s->t2 * mix;
+}
+
 void fx_block(const float *inl, const float *inr, float *l, float *r, int frames, const fx_params_t *p)
 {
   float in_lvl = p->in_lvl, in_ir = p->in_ir;
@@ -227,6 +283,12 @@ void fx_block(const float *inl, const float *inr, float *l, float *r, int frames
     } else {
       dr_gain += (0.0f - dr_gain) * 0.002f;
       if (dr_gain > 0.00001f) { l[i] += vd_sin(dr_ph1) * dr_gain; r[i] += vd_sin(dr_ph1) * dr_gain; }
+    }
+  }
+  if (p->sat_mix > 0.001f && p->sat_mode > 0.5f) {
+    for (int i = 0; i < frames; i++) {
+      l[i] = sat_push(&satst[0], l[i], p);
+      r[i] = sat_push(&satst[1], r[i], p);
     }
   }
 }
