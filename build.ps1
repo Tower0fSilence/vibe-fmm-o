@@ -28,6 +28,10 @@ if ($LASTEXITCODE -ne 0) { throw 'link failed' }
 Copy-Item "$root\firmware.json" "$out\$id.json" -Force
 if (Test-Path "$root\icon.png") { Copy-Item "$root\icon.png" "$out\$id.png" -Force }
 if (Test-Path "$root\cheatsheet.html") { Copy-Item "$root\cheatsheet.html" "$out\$id.cheat.html" -Force }
+if (Test-Path "$root\docs\firmware") {   # keep the hosted GitHub Pages emulator current
+  Copy-Item "$out\$id.wasm" "$root\docs\firmware\$id.wasm" -Force
+  if (Test-Path "$out\$id.cheat.html") { Copy-Item "$out\$id.cheat.html" "$root\docs\firmware\$id.cheat.html" -Force }
+}
 $zip = "$out\$id.zip"; if (Test-Path $zip) { Remove-Item $zip }
 & py -3.12 -c "import zipfile,sys,os; z=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED); [z.write(p,os.path.basename(p)) for p in sys.argv[2:]]; z.close()" $zip "$out\$id.wasm" "$out\$id.json" $(if (Test-Path "$out\$id.png") { "$out\$id.png" })
 Write-Host "built build\$id.wasm ($([math]::Round((Get-Item "$out\$id.wasm").Length/1KB)) KB) + build\$id.zip"
