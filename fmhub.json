@@ -1,0 +1,11 @@
+{
+  "what": "Drone/doom instrument: chord stack on the pads, two solo keyboards, sampled attacks, real cabinet IRs (load your own WAV IRs), granular/shimmer reverb and oversampled fuzz - generative chords that evolve for minutes.",
+  "displayname": "FMM-O)))",
+  "author": "Tower0fSilence",
+  "kinds": ["synth", "chords"],
+  "play": "https://tower0fsilence.github.io/vibe-fmm-o/",
+  "cheat": "https://tower0fsilence.github.io/vibe-fmm-o/firmware/vibe-fmm-o.cheat.html",
+  "image": "docs/card.png",
+  "color": "#FF8A1F",
+  "sounds": "CC0: EBow guitar loop (Freesound 545877) and Jester Dyne cabinet IRs; public domain: wavebase attack recordings"
+}
