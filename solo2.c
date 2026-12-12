@@ -76,6 +76,17 @@ void s2_note_on(int midi, float vel)
   /* KS burst uses preset 0 times until block sets real ones; refill now */
   ks_burst(v, (float)midi);
 }
+int s2_is_on(int midi)
+{
+  for (int i = 0; i < 2; i++) if (V2[i].midi == midi && V2[i].on) return 1;
+  return 0;
+}
+int s2_toggle(int midi, float vel)
+{
+  if (s2_is_on(midi)) { s2_note_off(midi); return 0; }
+  s2_note_on(midi, vel);
+  return 1;
+}
 void s2_note_off(int midi)
 {
   for (int i = 0; i < 2; i++)

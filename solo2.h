@@ -8,4 +8,6 @@
 void s2_init(float sr);
 void s2_note_on(int midi, float vel);
 void s2_note_off(int midi);
+int s2_toggle(int midi, float vel);   /* sounding -> stop it (0), silent -> start it (1) */
+int s2_is_on(int midi);
 void s2_block(float *l, float *r, int frames, int inst, float vol, float pan);

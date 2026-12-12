@@ -137,6 +137,7 @@ static vibe_scale_info sc_info;
 /* display mirrors (audio state is authoritative; these only feed LEDs/text) */
 static int fund_c, struct_c, applied_c = -1, chmut_c = 1, somut_c = 1, last_solo_midi = -1, pad_held[16];
 static int akey_c = -1, bkey_c = -1, bmut_c;
+static unsigned bmask_c;
 
 static float pget(int p) { return vibe_param_get(p); }
 static void pset(int p, float v)
@@ -762,8 +763,8 @@ void vibe_on_event(const vibe_event *e)
           akey_c = k; somut_c = 0;
         } else {
           int k = e->id - 48; if (k < 0) k = 0; if (k > 12) k = 12;
-          if (k == bkey_c && !bmut_c) bmut_c = 1;
-          else { bkey_c = k; bmut_c = 0; }
+          bmask_c ^= (1u << k);
+          bkey_c = k;
         }
       }
       return; /* key-up: sustain concept (same key fades out), ignored */
@@ -890,13 +891,10 @@ static void a_apply_ipar(int inst)
   }
   drone_set_solo_params(b);
 }
-static int b_last_k = -1, b_last_midi = -1, b_muted;
-static void a_s2_key_k(int k, float vel)   /* physical-key Solo B: same KEY again fades it out (key-based, octave-proof) */
+static void a_s2_key_k(int k, float vel)   /* physical-key Solo B: per-key toggle (sweep-proof: stops that pitch if sounding) */
 {
   int oct = (int)(vibe_param_get(P_SOLOCT) + 0.5f);
-  int midi = 59 + k + 12 * oct;
-  if (k == b_last_k && !b_muted) { b_muted = 1; s2_note_off(b_last_midi); }
-  else { b_last_k = k; b_last_midi = midi; b_muted = 0; s2_note_on(midi, vel); }
+  s2_toggle(59 + k + 12 * oct, vel);
 }
 static void a_dispatch(const qev_t *q)
 {
@@ -926,7 +924,6 @@ static void a_dispatch(const qev_t *q)
     else { a_somut = 0; drone_set_solo_mute(0); }
     break;
   case Q_S2ON:
-    b_last_k = -2; b_last_midi = q->id; b_muted = 0;
     s2_note_on(q->id, q->val);
     break;
   case Q_S2OFF:
@@ -1179,7 +1176,7 @@ void vibe_on_draw(uint16_t *fb)
         int x = 12 + k * 18;
         uint32_t c;
         if (k < 12) c = (k == akey_c && !somut_c) ? 0x3FA9F5 : 0x14202E;
-        else c = (k - 12 == bkey_c && !bmut_c) ? 0x2FD5B5 : 0x0E2422;
+        else c = (bmask_c >> (k - 12)) & 1u ? 0x2FD5B5 : 0x0E2422;
         vg_rect(x, 210, 15, 26, c);
       }
       vg_text(page == 6 && bank_[6] == 4 ? ml_status : "PADS: CHORD   KEYS: SOLO A | SOLO B", 12, 240, VG_SMALL, page == 6 && bank_[6] == 4 ? 0xFF8A1F : 0x8A8A96, VG_LEFT);
