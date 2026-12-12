@@ -1423,10 +1423,10 @@ float drone_level(void) { return level_env; }
 static PLAT_RAM_CODE float fdn_ap(float x, float *xb, float *yb, int n)   /* series allpass g=0.5, shift-register form */
 {
     float xd = xb[n - 1], yd = yb[n - 1];
-    float y = -0.5f * x + xd + 0.5f * yd;
+    float y = ram_flushf(-0.5f * x + xd + 0.5f * yd);   /* Vibe port: denormal flush (tank tails decay into denormals) */
     int i;
     for (i = n - 1; i >= 1; i--) { xb[i] = xb[i - 1]; yb[i] = yb[i - 1]; }
-    xb[0] = x; yb[0] = y;
+    xb[0] = ram_flushf(x); yb[0] = y;
     return y;
 }
 static PLAT_RAM_CODE void fdn_step(float in, float fb, float damp_c, float diff_g)
@@ -1440,19 +1440,19 @@ static PLAT_RAM_CODE void fdn_step(float in, float fb, float damp_c, float diff_
     d1 = fdn_line[1][(wr + 256u - FLEN[1]) & 255u];
     d2 = fdn_line[2][(wr + 256u - FLEN[2]) & 255u];
     d3 = fdn_line[3][(wr + 256u - FLEN[3]) & 255u];
-    fdn_damp[0] += (d0 - fdn_damp[0]) * damp_c;
-    fdn_damp[1] += (d1 - fdn_damp[1]) * damp_c;
-    fdn_damp[2] += (d2 - fdn_damp[2]) * damp_c;
-    fdn_damp[3] += (d3 - fdn_damp[3]) * damp_c;
+    fdn_damp[0] = ram_flushf(fdn_damp[0] + (d0 - fdn_damp[0]) * damp_c);
+    fdn_damp[1] = ram_flushf(fdn_damp[1] + (d1 - fdn_damp[1]) * damp_c);
+    fdn_damp[2] = ram_flushf(fdn_damp[2] + (d2 - fdn_damp[2]) * damp_c);
+    fdn_damp[3] = ram_flushf(fdn_damp[3] + (d3 - fdn_damp[3]) * damp_c);
     d0 = fdn_damp[0]; d1 = fdn_damp[1]; d2 = fdn_damp[2]; d3 = fdn_damp[3];
     m0 = 0.5f * (d0 + d1 + d2 + d3);
     m1 = 0.5f * (d0 - d1 + d2 - d3);
     m2 = 0.5f * (d0 + d1 - d2 - d3);
     m3 = 0.5f * (d0 - d1 - d2 + d3);
-    fdn_line[0][wr] = m0 * fb + x * 0.5f;
-    fdn_line[1][wr] = m1 * fb + x * 0.5f;
-    fdn_line[2][wr] = m2 * fb + x * 0.5f;
-    fdn_line[3][wr] = m3 * fb + x * 0.5f;
+    fdn_line[0][wr] = ram_flushf(m0 * fb + x * 0.5f);
+    fdn_line[1][wr] = ram_flushf(m1 * fb + x * 0.5f);
+    fdn_line[2][wr] = ram_flushf(m2 * fb + x * 0.5f);
+    fdn_line[3][wr] = ram_flushf(m3 * fb + x * 0.5f);
     fdn_out_l = (d0 + d2) * 0.5f;
     fdn_out_r = (d1 + d3) * 0.5f;
     fdn_wr = (wr + 1u) & 255u;
