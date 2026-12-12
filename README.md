@@ -13,17 +13,20 @@ enough CPU for the DSP the FM-1 silicon couldn't spare.
 EXT banks for audio-in/granular/saturation/IR loading, FOCUS and touch tips.
 (The same sheet shows beside the device in the emulator, web player and plugin.)
 
-**Try it in the emulator** (no hardware or DAW needed):
+**Try it in the hosted emulator** (no hardware, DAW or install needed):
 
-```sh
-git clone https://github.com/Vibe-FM-SDK/vibe-fm-sdk.git
-cd vibe-fm-sdk && sh tools/build.sh ../vibe-fmm-o   # or copy vibe-fmm-o.wasm + .json into build/
-python3 tools/emulator.py                            # http://127.0.0.1:8766
-```
+### ▶ https://tower0fsilence.github.io/vibe-fmm-o/
 
 Pick **FMM-O)))** in the top bar, enable the **Cheat sheet** panel, and use
 the **Media** button to offer IR WAV files to load in EXT bank 4. Click pads
-for chords, keys for solos — audio starts on your first click.
+for chords, keys for solos — audio starts on your first click. (First load
+reloads itself once: the service worker adds the cross-origin-isolation
+headers the shared-memory wasm needs on GitHub Pages.)
+
+Prefer the local SDK emulator? Clone
+[github.com/Vibe-FM-SDK/vibe-fm-sdk](https://github.com/Vibe-FM-SDK/vibe-fm-sdk),
+build this folder with `sh tools/build.sh ../vibe-fmm-o`, then
+`python3 tools/emulator.py` → http://127.0.0.1:8766.
 
 ## Vibe FM additions
 
@@ -110,9 +113,10 @@ node tools/vibe-check.mjs build/vibe-fmm-o.wasm
 `VIBE_SDK` if needed). Drop `build/vibe-fmm-o.zip` on the VIBE FM VST
 window to install. `vibe-check` PASSED (stage 1, incl. the media tests);
 scripted renders in `tests/` (`t1`–`t11`, incl. a media-IR load) verify
-audio at 44.1/48/96 kHz. For the browser emulator: `python3
-tools/emulator.py`, pick **FMM-O)))**, use the **Media** button to offer
-it a folder of IR WAVs.
+audio at 44.1/48/96 kHz. The hosted emulator (top of this page) is the
+SDK's own web player served from `docs/` (Apache-2.0, see `docs/LICENSE`)
+with a COOP/COEP service worker; use its **Media** button to offer it a
+folder of IR WAVs.
 
 ## Layout
 
