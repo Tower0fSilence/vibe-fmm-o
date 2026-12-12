@@ -7,6 +7,24 @@ what the Vibe platform affords: media loading, real-time parameter
 automation, a touch display with a cheat sheet beside the device, and
 enough CPU for the DSP the FM-1 silicon couldn't spare.
 
+![FMM-O))) PLAY page](docs/gui.png)
+
+**[Cheat sheet](cheatsheet.html)** — pads = chord, keyboard = Solo A | Solo B,
+EXT banks for audio-in/granular/saturation/IR loading, FOCUS and touch tips.
+(The same sheet shows beside the device in the emulator, web player and plugin.)
+
+**Try it in the emulator** (no hardware or DAW needed):
+
+```sh
+git clone https://github.com/Vibe-FM-SDK/vibe-fm-sdk.git
+cd vibe-fm-sdk && sh tools/build.sh ../vibe-fmm-o   # or copy vibe-fmm-o.wasm + .json into build/
+python3 tools/emulator.py                            # http://127.0.0.1:8766
+```
+
+Pick **FMM-O)))** in the top bar, enable the **Cheat sheet** panel, and use
+the **Media** button to offer IR WAV files to load in EXT bank 4. Click pads
+for chords, keys for solos — audio starts on your first click.
+
 ## Vibe FM additions
 
 Built specifically for this platform, on top of the FM-1 engine:
