@@ -35,8 +35,10 @@ the keyboard:
   without ever changing its identity.
 - **Audio in (IN 1/2):** line input through a cabinet IR (same 6 IRs),
   wah, modulated filter and vibrato bus, plus master sends — shimmer
-  (octave-up feedback pitch shift), granular reverb cloud and reverse delay —
-  and a wrapper drone layer. All extra FX are depth-controlled (0 = bypass).
+  (octave-up feedback pitch shift), a granular reverb with the original
+  SIZE/DENSITY/PITCH/SPREAD/DAMP grain controls (EXT page, bank 2 — the
+  design the FM-1 couldn't afford CPU for), and reverse delay — plus a
+  wrapper drone layer. All extra FX are depth-controlled (0 = bypass).
 
 Every preset and instrument is level-matched to its neighbours; the chord
 section sits at the same loudness as the solo at equal knobs.

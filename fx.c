@@ -38,8 +38,8 @@ static float sh_rp, sh_rp2, sh_wet;
 static float gr_buf[GR_N];
 static int gr_wr;
 typedef struct { float pos, rate, len, age, pan; } grain_t;
-static grain_t gr[10];
-static float gran_wet_l, gran_wet_r;
+static grain_t gr[24];
+static float gran_wet_l, gran_wet_r, gran_spawn_ctr;
 #define RV_N 4096
 static float rv_ring[RV_N * 2];
 static float rv_buf[2][RV_N];
@@ -80,28 +80,45 @@ static float qstep(float mono, const fx_params_t *p)
   float tri2 = 1.0f - tri1;
   sh_wet = (ring_rd(sh_buf, sh_rp, SH_N) * tri1 + ring_rd(sh_buf, sh_rp2, SH_N) * tri2) * 0.9f;
   sh_wr = (sh_wr + 1) % SH_N;
-  /* granular cloud */
-  gr_buf[gr_wr] = flushf_(mono * 0.85f + (gran_wet_l + gran_wet_r) * 0.18f);
+  /* granular reverb (original design): grains spawn from the recent ring at
+   * DENSITY intervals, length SIZE, playback PITCH (with octave/reverse
+   * variants), pans within SPREAD, wet path damped by DAMP. Runs at sr/4. */
+  gr_buf[gr_wr] = flushf_(mono * 0.85f + (gran_wet_l + gran_wet_r) * 0.12f);
   float gl = 0.0f, grr = 0.0f;
   float qsr = SR * 0.25f;
-  for (int i = 0; i < 10; i++) {
-    grain_t *g = &gr[i];
-    g->age += 1.0f;
-    if (g->age >= g->len || g->len <= 0.0f) {
-      g->pos = (float)gr_wr - (float)(vd_rand() % 6000); while (g->pos < 0) g->pos += (float)GR_N;
-      float r = (float)(vd_rand() % 6);
-      g->rate = r < 2 ? 0.5f : r < 4 ? 1.0f : r < 5 ? 1.5f : -1.0f;
-      g->len = qsr * (0.18f + 0.5f * ((float)(vd_rand() % 1000) / 1000.0f));
-      g->age = 0.0f;
-      g->pan = ((float)(vd_rand() % 1000) / 1000.0f) * 2.0f - 1.0f;
+  float glen = p->g_size * qsr;
+  if (glen < 64.0f) glen = 64.0f;
+  float interval = p->g_dens_ms * 0.001f * qsr;
+  if (interval < 1.0f) interval = 1.0f;
+  gran_spawn_ctr -= 1.0f;
+  if (gran_spawn_ctr <= 0.0f) {
+    gran_spawn_ctr = interval;
+    for (int i = 0; i < 24; i++) {
+      grain_t *g = &gr[i];
+      if (g->age >= g->len || g->len <= 0.0f) {
+        g->pos = (float)gr_wr - (float)(vd_rand() % 8192); while (g->pos < 0) g->pos += (float)GR_N;
+        float r = (float)(vd_rand() % 10);
+        float mult = r < 2 ? 0.5f : r < 7 ? 1.0f : r < 9 ? 2.0f : -1.0f;
+        g->rate = p->g_pitch * mult;
+        g->len = glen * (0.7f + 0.6f * ((float)(vd_rand() % 1000) / 1000.0f));
+        g->age = 0.0f;
+        g->pan = (((float)(vd_rand() % 1000) / 1000.0f) * 2.0f - 1.0f) * p->g_spread;
+        break;
+      }
     }
+  }
+  for (int i = 0; i < 24; i++) {
+    grain_t *g = &gr[i];
+    if (g->len <= 0.0f || g->age >= g->len) continue;
+    g->age += 1.0f;
     g->pos += g->rate;
     float env = vd_sin(0.5f * g->age / g->len);
     float s = ring_rd(gr_buf, g->pos, GR_N) * env * env;
     gl += s * (0.5f - 0.5f * g->pan);
     grr += s * (0.5f + 0.5f * g->pan);
   }
-  gran_wet_l = gl * 0.30f; gran_wet_r = grr * 0.30f;
+  gran_wet_l += (gl * 0.22f - gran_wet_l) * p->g_damp;
+  gran_wet_r += (grr * 0.22f - gran_wet_r) * p->g_damp;
   gr_wr = (gr_wr + 1) % GR_N;
   /* reverse delay: alternate chunks played backwards into a ping buffer */
   rv_ring[rv_wr] = flushf_(mono * 0.8f + rv_wet * 0.30f);

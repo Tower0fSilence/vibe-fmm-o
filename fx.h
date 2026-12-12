@@ -9,6 +9,7 @@ typedef struct {
   float in_lvl, in_ir, in_slot;
   float wah_dep, wah_rate, mod_dep, mod_rate, vib_amt;
   float shim, gran, revdly;
+  float g_size, g_dens_ms, g_pitch, g_spread, g_damp;   /* granular reverb (original FM-1 parameter set) */
   float drone_amt, fund_midi, sub_div;   /* sub_div 1 or 2 */
 } fx_params_t;
 void fx_init(float sr);
