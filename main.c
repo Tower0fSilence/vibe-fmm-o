@@ -781,24 +781,43 @@ void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
   drone_render(eng_buf, (uint32_t)frames);
   for (int i = 0; i < frames; i++) { out_l[i] = eng_buf[2 * i]; out_r[i] = eng_buf[2 * i + 1]; }
   {
-    fx_params_t fp;
-    fp.in_lvl = v[P_INLVL]; fp.in_ir = v[P_INIR]; fp.in_slot = v[P_INSLOT];
-    fp.wah_dep = v[P_WAHDEP]; fp.wah_rate = v[P_WAHRATE];
-    fp.mod_dep = v[P_MODDEP]; fp.mod_rate = v[P_MODRATE]; fp.vib_amt = v[P_VIBAMT];
-    fp.shim = v[P_SHIM]; fp.gran = v[P_GRAN]; fp.revdly = v[P_REVDLY];
-    fp.drone_amt = v[P_DRONEAMT];
-    fp.fund_midi = 28.0f + v[P_FUND];
-    fp.sub_div = v[P_SUBDIV];
+    /* wrapper gains smoothed per block (30 ms): unsmoothed steps crackle when
+     * encoders/drags move Master, Input or any FX depth in the emulator/DAW */
+    static fx_params_t fp_sm;
+    static float m_sm = -1.0f, s2v_sm, s2p_sm;
+    float cb = vd_coef(0.03f, SR / (float)(frames > 0 ? frames : 128));
+    if (m_sm < 0.0f) {
+      m_sm = v[P_MASTER]; s2v_sm = v[P_S2VOL]; s2p_sm = v[P_S2PAN];
+      fp_sm.in_lvl = v[P_INLVL]; fp_sm.in_ir = v[P_INIR]; fp_sm.in_slot = v[P_INSLOT];
+      fp_sm.wah_dep = v[P_WAHDEP]; fp_sm.wah_rate = v[P_WAHRATE];
+      fp_sm.mod_dep = v[P_MODDEP]; fp_sm.mod_rate = v[P_MODRATE]; fp_sm.vib_amt = v[P_VIBAMT];
+      fp_sm.shim = v[P_SHIM]; fp_sm.gran = v[P_GRAN]; fp_sm.revdly = v[P_REVDLY];
+      fp_sm.drone_amt = v[P_DRONEAMT];
+    }
+    m_sm += (v[P_MASTER] - m_sm) * cb;
+    s2v_sm += (v[P_S2VOL] - s2v_sm) * cb;
+    s2p_sm += (v[P_S2PAN] - s2p_sm) * cb;
+    fp_sm.in_lvl += (v[P_INLVL] - fp_sm.in_lvl) * cb;
+    fp_sm.in_ir += (v[P_INIR] - fp_sm.in_ir) * cb;
+    fp_sm.wah_dep += (v[P_WAHDEP] - fp_sm.wah_dep) * cb;
+    fp_sm.wah_rate += (v[P_WAHRATE] - fp_sm.wah_rate) * cb;
+    fp_sm.mod_dep += (v[P_MODDEP] - fp_sm.mod_dep) * cb;
+    fp_sm.mod_rate += (v[P_MODRATE] - fp_sm.mod_rate) * cb;
+    fp_sm.vib_amt += (v[P_VIBAMT] - fp_sm.vib_amt) * cb;
+    fp_sm.shim += (v[P_SHIM] - fp_sm.shim) * cb;
+    fp_sm.gran += (v[P_GRAN] - fp_sm.gran) * cb;
+    fp_sm.revdly += (v[P_REVDLY] - fp_sm.revdly) * cb;
+    fp_sm.drone_amt += (v[P_DRONEAMT] - fp_sm.drone_amt) * cb;
+    fp_sm.in_slot = v[P_INSLOT];
+    fp_sm.fund_midi = 28.0f + v[P_FUND];
+    fp_sm.sub_div = v[P_SUBDIV];
     const float *in1 = vibe_input(0);
     const float *in2 = vibe_input(1);
-    fx_block(in1, in2, out_l, out_r, frames, &fp);
-  }
-  s2_block(out_l, out_r, frames, (int)(v[P_S2INST] + 0.5f), v[P_S2VOL], v[P_S2PAN]);
-  {
-    float m = v[P_MASTER];
+    fx_block(in1, in2, out_l, out_r, frames, &fp_sm);
+    s2_block(out_l, out_r, frames, (int)(v[P_S2INST] + 0.5f), s2v_sm, s2p_sm);
     for (int i = 0; i < frames; i++) {
-      out_l[i] = soft_knee(out_l[i] * m);
-      out_r[i] = soft_knee(out_r[i] * m);
+      out_l[i] = soft_knee(out_l[i] * m_sm);
+      out_r[i] = soft_knee(out_r[i] * m_sm);
     }
   }
 }
