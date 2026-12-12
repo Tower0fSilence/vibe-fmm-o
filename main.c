@@ -136,8 +136,7 @@ static float in_prev = 0.5f, dly_prev = 0.283f;
 static vibe_scale_info sc_info;
 /* display mirrors (audio state is authoritative; these only feed LEDs/text) */
 static int fund_c, struct_c, applied_c = -1, chmut_c = 1, somut_c = 1, last_solo_midi = -1, pad_held[16];
-static int akey_c = -1, bkey_c = -1, bmut_c;
-static unsigned bmask_c;
+static int akey_c = -1, bkey_c = -1, bmut_c, b_on_c;
 
 static float pget(int p) { return vibe_param_get(p); }
 static void pset(int p, float v)
@@ -763,8 +762,8 @@ void vibe_on_event(const vibe_event *e)
           akey_c = k; somut_c = 0;
         } else {
           int k = e->id - 48; if (k < 0) k = 0; if (k > 12) k = 12;
-          bmask_c ^= (1u << k);
-          bkey_c = k;
+          if (k == bkey_c && b_on_c) b_on_c = 0;
+          else { bkey_c = k; b_on_c = 1; }
         }
       }
       return; /* key-up: sustain concept (same key fades out), ignored */
@@ -891,10 +890,10 @@ static void a_apply_ipar(int inst)
   }
   drone_set_solo_params(b);
 }
-static void a_s2_key_k(int k, float vel)   /* physical-key Solo B: per-key toggle (sweep-proof: stops that pitch if sounding) */
+static void a_s2_key_k(int k, float vel)   /* physical-key Solo B: monophonic legato (sweep = glide, same key stops) */
 {
   int oct = (int)(vibe_param_get(P_SOLOCT) + 0.5f);
-  s2_toggle(59 + k + 12 * oct, vel);
+  s2_mono_key(59 + k + 12 * oct, vel);
 }
 static void a_dispatch(const qev_t *q)
 {
@@ -1176,7 +1175,7 @@ void vibe_on_draw(uint16_t *fb)
         int x = 12 + k * 18;
         uint32_t c;
         if (k < 12) c = (k == akey_c && !somut_c) ? 0x3FA9F5 : 0x14202E;
-        else c = (bmask_c >> (k - 12)) & 1u ? 0x2FD5B5 : 0x0E2422;
+        else c = (k - 12 == bkey_c && b_on_c) ? 0x2FD5B5 : 0x0E2422;
         vg_rect(x, 210, 15, 26, c);
       }
       vg_text(page == 6 && bank_[6] == 4 ? ml_status : "PADS: CHORD   KEYS: SOLO A | SOLO B", 12, 240, VG_SMALL, page == 6 && bank_[6] == 4 ? 0xFF8A1F : 0x8A8A96, VG_LEFT);

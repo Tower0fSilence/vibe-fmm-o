@@ -10,4 +10,5 @@ void s2_note_on(int midi, float vel);
 void s2_note_off(int midi);
 int s2_toggle(int midi, float vel);   /* sounding -> stop it (0), silent -> start it (1) */
 int s2_is_on(int midi);
+int s2_mono_key(int midi, float vel); /* physical keyboard: one legato voice; same pitch again stops it (0) */
 void s2_block(float *l, float *r, int frames, int inst, float vol, float pan);

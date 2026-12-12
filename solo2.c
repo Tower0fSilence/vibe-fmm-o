@@ -87,6 +87,22 @@ int s2_toggle(int midi, float vel)
   s2_note_on(midi, vel);
   return 1;
 }
+int s2_mono_key(int midi, float vel)
+{
+  s2voice_t *v = &V2[0];
+  if (v->on && v->midi == midi && v->env.stage != 3) {   /* same pitch sounding: stop */
+    s2_note_off(midi);
+    return 0;
+  }
+  if (V2[1].on) s2_note_off(V2[1].midi);                  /* mono: the other voice gives way */
+  int fresh = !v->on || v->env.stage == 0 || v->env.stage == 3 || v->midi != midi;
+  int retrigger = !v->on || v->env.stage == 0 || v->env.stage == 3;
+  v->midi = midi; v->on = 1; v->vel = vel > 0.01f ? vel : 0.8f; v->age = ++s2_age;
+  if (retrigger) v->cur_midi = (float)midi;               /* fresh attack snaps; glide keeps cur_midi */
+  vd_env_gate(&v->env, 1);
+  if (fresh) ks_burst(v, (float)midi);
+  return 1;
+}
 void s2_note_off(int midi)
 {
   for (int i = 0; i < 2; i++)
