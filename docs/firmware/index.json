@@ -1,0 +1,13 @@
+[
+ {
+  "id": "vibe-fmm-o",
+  "file": "firmware/vibe-fmm-o.wasm",
+  "name": "FMM-O)))",
+  "version": "0.2.0",
+  "author": "Tower0fSilence",
+  "description": "Drone/doom split-keyboard instrument: chord stack + sustaining solo, sampled attacks, modeled saturation, real cabinet IRs, generative evolution, audio-in channel with IR and FX.",
+  "license": "MPL-2.0",
+  "cheat": "firmware/vibe-fmm-o.cheat.html",
+  "order": 0
+ }
+]
