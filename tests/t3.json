@@ -1,6 +1,6 @@
 {
   "seconds": 6,
-  "input": "C:/Users/User/fm1/vibe-fmm-o/tests/in.wav",
+  "input": "in.wav",
   "steps": [
     {"t": 0.3, "ev": [9, 36, 1, 0.8]},
     {"t": 1.5, "ev": [3, 15, 1, 0]},

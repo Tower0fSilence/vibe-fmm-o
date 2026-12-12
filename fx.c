@@ -12,9 +12,28 @@ static float flushf_(float v) { return (v > -1e-15f && v < 1e-15f) ? 0.0f : v; }
 /* ---- input tone + cabinet IR (quarter rate) ---- */
 static float in_lp_l, in_lp_r, in_lp_c;
 static float ir_tab[DRONE_NCAB][DRONE_CAB_TAPS];
-static float ir_hist[DRONE_CAB_TAPS];
+static float ir_hist[FX_IR_MAX];
 static int ir_wr, ir_ph;
 static float ir_acc, ir_out, ir_sm;
+/* user IR (media loader): double-buffered, published from control flow */
+static float ir_user[2][FX_IR_MAX];
+static int ir_user_len[2];
+static volatile uint32_t ir_pub_req;
+static volatile int ir_ready_sel;
+static int ir_next_sel, ir_cur_sel = -1, ir_cur_len;
+static uint32_t ir_act_req;
+void fx_ir_publish(const float *taps, int len)
+{
+  int s = ir_next_sel;
+  if (len < 0) len = 0;
+  if (len > FX_IR_MAX) len = FX_IR_MAX;
+  for (int i = 0; i < len; i++) ir_user[s][i] = taps[i];
+  ir_user_len[s] = len;
+  ir_ready_sel = s;
+  VIBE_RELEASE();
+  ir_pub_req++;
+  ir_next_sel = 1 - s;
+}
 
 /* ---- wah + modulated filter (block-rate SVF coefficients) ---- */
 static vd_svf wah_l, wah_r, mod_l, mod_r;
@@ -201,7 +220,16 @@ static float sat_push(satst_t *s, float x, const fx_params_t *p)
 void fx_block(const float *inl, const float *inr, float *l, float *r, int frames, const fx_params_t *p)
 {
   float in_lvl = p->in_lvl, in_ir = p->in_ir;
-  int slot = (int)(p->in_slot + 0.5f); if (slot < 0) slot = 0; if (slot > 5) slot = 5;
+  int slot = (int)(p->in_slot + 0.5f); if (slot < 0) slot = 0; if (slot > 6) slot = 6;
+  {
+    uint32_t rq = ir_pub_req;
+    if (rq != ir_act_req) {
+      VIBE_ACQUIRE();
+      ir_cur_sel = ir_ready_sel;
+      ir_cur_len = ir_cur_sel >= 0 ? ir_user_len[ir_cur_sel] : 0;
+      ir_act_req = rq;
+    }
+  }
   float wdepth = p->wah_dep > 0.001f ? 1.0f : 0.0f;
   /* block-rate coefficients */
   float wf = 700.0f * vd_exp2((vd_sin(wah_ph) * 0.5f + 0.5f) * 2.0f - 1.0f); /* 350..1400 Hz sweep */
@@ -225,12 +253,18 @@ void fx_block(const float *inl, const float *inr, float *l, float *r, int frames
       ir_hist[ir_wr] = ir_acc * 0.25f;
       ir_acc = 0.0f;
       float acc = 0.0f;
-      for (int t = 0; t < DRONE_CAB_TAPS; t++) {
-        int idx = ir_wr - t; while (idx < 0) idx += DRONE_CAB_TAPS;
-        acc += ir_hist[idx] * ir_tab[slot][t];
+      if (slot == 6 && ir_cur_sel >= 0 && ir_cur_len > 0) {
+        const float *ut = ir_user[ir_cur_sel];
+        for (int t = 0; t < ir_cur_len; t++) acc += ir_hist[(ir_wr - t) & (FX_IR_MAX - 1)] * ut[t];
+      } else {
+        int es = slot > 5 ? 0 : slot;
+        for (int t = 0; t < DRONE_CAB_TAPS; t++) {
+          int idx = ir_wr - t; while (idx < 0) idx += FX_IR_MAX;
+          acc += ir_hist[idx] * ir_tab[es][t];
+        }
       }
       ir_out = acc * 2.2f;
-      ir_wr = (ir_wr + 1) % DRONE_CAB_TAPS;
+      ir_wr = (ir_wr + 1) & (FX_IR_MAX - 1);
     }
     ir_sm += (ir_out - ir_sm) * 0.22f;
     float yl = il * (1.0f - in_ir * 0.55f) + ir_sm * in_ir;

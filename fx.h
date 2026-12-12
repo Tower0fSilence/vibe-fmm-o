@@ -13,5 +13,8 @@ typedef struct {
   float sat_mode, sat_drive, sat_tone, sat_mix;         /* oversampled saturation section: 0 off 1 tube 2 fuzz 3 diode 4 fold */
   float drone_amt, fund_midi, sub_div;   /* sub_div 1 or 2 */
 } fx_params_t;
+#define FX_IR_MAX 1024
 void fx_init(float sr);
+/* control flow: publish a user IR (taps at sr/4, <= FX_IR_MAX); audio swaps double-buffered */
+void fx_ir_publish(const float *taps, int len);
 void fx_block(const float *inl, const float *inr, float *l, float *r, int frames, const fx_params_t *p);

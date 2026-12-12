@@ -42,7 +42,11 @@ the keyboard:
   A separate oversampled (2×) saturation section (EXT bank 3) adds four
   algorithms the FM-1 had no CPU for: TUBE (asymmetric multistage), FUZZ
   (soft-clip wall + octave-up), DIODE (asymmetric hard clip) and FOLD
-  (wavefolder), each with DRIVE/TONE/MIX.
+  (wavefolder), each with DRIVE/TONE/MIX. A media IR loader (EXT bank 4)
+  browses the host's media folders (SD/USB/plugin/browser, or drag-and-drop)
+  and loads WAV captures (PCM/float, any sample rate) as a 1024-tap user IR
+  for the input channel — trimmed, resampled and level-matched, selectable
+  as "USER IR" in the Input IR slot.
 
 Every preset and instrument is level-matched to its neighbours; the chord
 section sits at the same loudness as the solo at equal knobs.

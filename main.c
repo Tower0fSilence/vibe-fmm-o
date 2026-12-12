@@ -15,6 +15,9 @@
 #include "drone.h"
 #include "fx.h"
 #include "solo2.h"
+#include <stddef.h>
+void *memcpy(void *d, const void *s, size_t n);
+int memcmp(const void *a, const void *b, size_t n);
 
 VIBE_PARALLEL_AUDIO
 
@@ -37,6 +40,7 @@ enum {
   P_S2INST, P_S2VOL, P_S2PAN,
   P_GSIZE, P_GPITCH, P_GSPREAD, P_GDENS, P_GDAMP,
   P_SATMODE, P_SATDRIVE, P_SATTONE, P_SATMIX,
+  P_IRGAIN,
   P_COUNT
 };
 static const char *const SUBDIV_CH[] = { "F/2", "F/4" };
@@ -45,6 +49,7 @@ static const char *const GLIDE_CH[] = { "HIT", "SLIDE" };
 static const char *const OCT_CH[] = { "+0", "+1", "+2" };
 static const char *const S2_CH[] = { "BOW BASS", "REED", "FUZZ LEAD", "PLUCK", "ORGAN 2", "WHALE" };
 static const char *const SAT_CH[] = { "OFF", "TUBE", "FUZZ", "DIODE", "FOLD" };
+static const char *const INSLOT_CH[] = { "COOKIE MONSTER", "OCTOBER 32TH", "KITTEN SLAYER", "KAIJU TAMER", "WORLD COLLIDER", "BIG BUBBA", "USER IR" };
 static const vibe_param PARAMS[P_COUNT] = {
   { "master", "Master", 0.0f, 1.0f, 0.85f, "", 0, 0 },
   { "chord_vol", "Chord Vol", 0.0f, 1.0f, 1.0f, "", 0, 0 },
@@ -78,7 +83,7 @@ static const vibe_param PARAMS[P_COUNT] = {
   { "rev_diff", "Reverb Diffuser", 0.0f, 1.0f, 0.85f, "", 0, 0 },
   { "in_level", "Input Level", 0.0f, 1.0f, 0.0f, "", 0, 0 },
   { "in_ir", "Input Cabinet", 0.0f, 1.0f, 0.6f, "", 0, 0 },
-  { "in_slot", "Input IR", 0.0f, 5.0f, 0.0f, "", 6, drone_cab_name },
+  { "in_slot", "Input IR", 0.0f, 6.0f, 0.0f, "", 7, INSLOT_CH },
   { "wah_depth", "Wah Depth", 0.0f, 1.0f, 0.0f, "", 0, 0 },
   { "wah_rate", "Wah Rate", 0.05f, 8.0f, 0.8f, "Hz", 0, 0 },
   { "mod_depth", "Mod Filter", 0.0f, 1.0f, 0.0f, "", 0, 0 },
@@ -100,6 +105,7 @@ static const vibe_param PARAMS[P_COUNT] = {
   { "sat_drive", "Sat Drive", 0.0f, 1.0f, 0.45f, "", 0, 0 },
   { "sat_tone", "Sat Tone", 0.0f, 1.0f, 0.55f, "", 0, 0 },
   { "sat_mix", "Sat Mix", 0.0f, 1.0f, 0.0f, "", 0, 0 },
+  { "ir_gain", "User IR Gain", 0.0f, 2.0f, 1.0f, "", 0, 0 },
 };
 static const char *const GROUPS[P_COUNT] = {
   "OUTPUT", "OUTPUT", "OUTPUT", "AMP", "AMP",
@@ -114,6 +120,7 @@ static const char *const GROUPS[P_COUNT] = {
   "SOLO", "SOLO", "OUTPUT",
   "FX", "FX", "FX", "FX", "FX",
   "FX", "FX", "FX", "FX",
+  "INPUT",
 };
 
 /* ------------------------------------------------------------- control side */
@@ -226,6 +233,204 @@ static void store_load(void)
   struct_c = (int)(pget(P_STRUCT) + 0.5f);
   applied_c = struct_c;
 }
+/* ------------------------------------------------------------ media IR loader
+ * Sources/files via vibe_media_* (SDK 13), pumped from draw/event (never audio):
+ * list -> chunked read into RAM -> WAV parse (PCM 8/16/24/32 + float32, any rate)
+ * -> onset trim -> linear resample to sr/4, <=1024 taps -> RMS-matched publish. */
+#define ML_NSRC 6
+#define ML_NF 24
+#define ML_WAVCAP (256 * 1024)
+static char ml_src_key[ML_NSRC][48];
+static char ml_src_label[ML_NSRC][48];
+static int ml_nsrc, ml_src;
+static char ml_files[ML_NF][64];
+static int ml_nf, ml_file;
+static uint8_t ml_buf[ML_WAVCAP];
+static int ml_len, ml_state;             /* 0 idle 1 sources 2 list 3 load */
+static char ml_path[1024];
+static char ml_status[48] = "IR: EXT BANK, F6 x4";
+static float ml_raw[FX_IR_MAX];
+static int ml_raw_len;
+static void ml_set_status(const char *s) { int i = 0; while (s[i] && i < 46) { ml_status[i] = s[i]; i++; } ml_status[i] = 0; }
+static void ml_republish(void)
+{
+  static float pub[FX_IR_MAX];
+  float g = pget(P_IRGAIN);
+  for (int i = 0; i < ml_raw_len; i++) pub[i] = ml_raw[i] * g;
+  fx_ir_publish(pub, ml_raw_len);
+}
+static int ml_endswith_wav(const char *s)
+{
+  int n = 0; while (s[n]) n++;
+  if (n < 4) return 0;
+  const char *e = s + n - 4;
+  return (e[0] == '.' ) && (e[1] == 'w' || e[1] == 'W') && (e[2] == 'a' || e[2] == 'A') && (e[3] == 'v' || e[3] == 'V');
+}
+static void ml_parse_sources(char *b, int r)
+{
+  ml_nsrc = 0;
+  if (r > 1023) r = 1023;
+  b[r] = 0;
+  char *p = b;
+  while (*p && ml_nsrc < ML_NSRC) {
+    char *eol = p; while (*eol && *eol != '\n') eol++;
+    int had_nl = (*eol == '\n');
+    if (had_nl) *eol = 0;
+    char *t1 = p; while (*t1 && *t1 != '\t') t1++;
+    if (*t1 == '\t') {
+      *t1 = 0;
+      char *t2 = t1 + 1; while (*t2 && *t2 != '\t') t2++;
+      const char *label = *t2 == '\t' ? t2 + 1 : t1 + 1;
+      int i = 0; while (p[i] && i < 47) { ml_src_key[ml_nsrc][i] = p[i]; i++; } ml_src_key[ml_nsrc][i] = 0;
+      i = 0; while (label[i] && i < 47) { ml_src_label[ml_nsrc][i] = label[i]; i++; } ml_src_label[ml_nsrc][i] = 0;
+      if (ml_src_key[ml_nsrc][0]) ml_nsrc++;
+    }
+    p = had_nl ? eol + 1 : eol;
+    if (!had_nl) break;
+  }
+  if (ml_src >= ml_nsrc) ml_src = 0;
+}
+static void ml_parse_files(char *b, int r)
+{
+  ml_nf = 0;
+  if (r > 2047) r = 2047;
+  b[r] = 0;
+  char *p = b;
+  while (*p && ml_nf < ML_NF) {
+    char *eol = p; while (*eol && *eol != '\n') eol++;
+    char save = *eol; *eol = 0;
+    if (p[0] == 'f') {
+      char *t1 = p; while (*t1 && *t1 != '\t') t1++;
+      if (*t1 == '\t') { t1++; char *t2 = t1; while (*t2 && *t2 != '\t') t2++; const char *name = *t2 == '\t' ? t2 + 1 : t1; if (ml_endswith_wav(name)) { int i = 0; while (name[i] && i < 63) { ml_files[ml_nf][i] = name[i]; i++; } ml_files[ml_nf][i] = 0; ml_nf++; } }
+    }
+    p = save ? eol + 1 : eol;
+    if (!save) break;
+  }
+  if (ml_file >= ml_nf) ml_file = 0;
+}
+static uint32_t ml_rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+static int ml_rd16(const uint8_t *p) { return p[0] | (p[1] << 8); }
+static float ml_sample(const uint8_t *d, int fmt, int bits, int ch, int frame)
+{
+  int bpf = ch * (bits / 8);
+  const uint8_t *p = d + frame * bpf;
+  float acc = 0.0f;
+  for (int c = 0; c < ch; c++) {
+    const uint8_t *q = p + c * (bits / 8);
+    float v = 0.0f;
+    if (fmt == 3) { float f; memcpy(&f, q, 4); v = f; }
+    else if (bits == 8) v = ((float)q[0] - 128.0f) / 128.0f;
+    else if (bits == 16) v = (float)(int16_t)ml_rd16(q) / 32768.0f;
+    else if (bits == 24) { int32_t x = q[0] | (q[1] << 8) | (q[2] << 16); if (x & 0x800000) x -= 0x1000000; v = (float)x / 8388608.0f; }
+    else if (bits == 32) v = (float)(int32_t)ml_rd32(q) / 2147483648.0f;
+    acc += v;
+  }
+  return acc / (float)(ch > 0 ? ch : 1);
+}
+static void ml_parse_wav(void)
+{
+  int fmt = -1, ch = 0, rate = 0, bits = 0, doff = -1, dlen = 0;
+  if (ml_len < 44 || memcmp(ml_buf, "RIFF", 4) != 0 || memcmp(ml_buf + 8, "WAVE", 4) != 0) { ml_set_status("IR ERR: NOT WAV"); return; }
+  for (int off = 12; off + 8 <= ml_len;) {
+    uint32_t sz = ml_rd32(ml_buf + off + 4);
+    int body = off + 8;
+    if (memcmp(ml_buf + off, "fmt ", 4) == 0 && body + 16 <= ml_len) {
+      fmt = ml_rd16(ml_buf + body); ch = ml_rd16(ml_buf + body + 2);
+      rate = (int)ml_rd32(ml_buf + body + 4); bits = ml_rd16(ml_buf + body + 14);
+    } else if (memcmp(ml_buf + off, "data", 4) == 0) {
+      doff = body;
+      dlen = (int)sz;
+      if (dlen > ml_len - body) dlen = ml_len - body;
+      break;
+    }
+    off = body + (int)sz + (sz & 1u);
+  }
+  if (fmt < 0 || doff < 0 || ch < 1 || ch > 8 || rate < 4000 || bits < 8 || bits > 32 || (fmt != 1 && fmt != 3) || (fmt == 3 && bits != 32)) { ml_set_status("IR ERR: FORMAT"); return; }
+  int bpf = ch * (bits / 8);
+  int frames = dlen / bpf;
+  if (frames < 64) { ml_set_status("IR ERR: SHORT"); return; }
+  float peak = 0.0f;
+  for (int i = 0; i < frames; i++) { float v = ml_sample(ml_buf + doff, fmt, bits, ch, i); float a = v < 0 ? -v : v; if (a > peak) peak = a; }
+  if (peak <= 0.0001f) { ml_set_status("IR ERR: SILENT"); return; }
+  int trim = 0;
+  float thr = peak * 0.02f;
+  while (trim < frames) { float v = ml_sample(ml_buf + doff, fmt, bits, ch, trim); float a = v < 0 ? -v : v; if (a > thr) break; trim++; }
+  float step = (float)rate / (SR * 0.25f);
+  int outn = (int)((float)(frames - trim) / step);
+  if (outn > FX_IR_MAX) outn = FX_IR_MAX;
+  if (outn < 16) { ml_set_status("IR ERR: SHORT"); return; }
+  double esum = 0.0;
+  for (int i = 0; i < outn; i++) {
+    float pos = (float)trim + (float)i * step;
+    int i0 = (int)pos;
+    float fr = pos - (float)i0;
+    float a = ml_sample(ml_buf + doff, fmt, bits, ch, i0);
+    float b = i0 + 1 < frames ? ml_sample(ml_buf + doff, fmt, bits, ch, i0 + 1) : a;
+    float v = a + (b - a) * fr;
+    ml_raw[i] = v;
+    esum += (double)v * (double)v;
+  }
+  ml_raw_len = outn;
+  float rms = (float)(esum / (double)outn);
+  rms = rms > 0.0f ? (float)vd_sqrt(rms) : 1.0f;
+  float sc = 0.045f / rms;   /* match embedded cabinet RMS */
+  for (int i = 0; i < outn; i++) ml_raw[i] *= sc;
+  ml_republish();
+  {
+    char nb[12];
+    vg_itoa(outn, nb);
+    ml_set_status("IR OK ");
+    scat2(ml_status, nb);
+    scat2(ml_status, " taps USER");
+  }
+}
+static void ml_start_load(void)
+{
+  if (ml_nsrc == 0) { ml_state = 1; ml_set_status("IR: FIND SOURCE"); return; }
+  if (ml_nf == 0 || ml_file >= ml_nf) { ml_set_status("IR ERR: NO FILE"); return; }
+  ml_path[0] = 0;
+  scat(ml_path, ml_src_key[ml_src]);
+  scat2(ml_path, "/");
+  scat2(ml_path, ml_files[ml_file]);
+  ml_len = 0;
+  ml_state = 3;
+  ml_set_status("IR LOADING...");
+}
+static void ml_pump(void)
+{
+  if (ml_state == 1) {
+    char b[1024];
+    int r = vibe_media_sources(b, (int)sizeof b);
+    if (r == VIBE_MEDIA_PENDING || r == 0) return;
+    if (r < 0) { ml_nsrc = 0; ml_set_status("IR: NO MEDIA HOST"); ml_state = 0; return; }
+    ml_parse_sources(b, r);
+    ml_state = ml_nsrc > 0 ? 2 : 0;
+    if (ml_nsrc == 0) ml_set_status("IR: NO SOURCE");
+    return;
+  }
+  if (ml_state == 2) {
+    char lb[2048];
+    int r = ml_nsrc > 0 ? vibe_media_list(ml_src_key[ml_src], 0, lb, (int)sizeof lb) : -1;
+    if (r == VIBE_MEDIA_PENDING) return;
+    ml_nf = 0;
+    if (r >= 0) ml_parse_files(lb, r);
+    ml_state = 0;
+    if (r < 0) ml_set_status("IR: SOURCE GONE");
+    else if (ml_nf == 0) ml_set_status("IR: NO .WAV FILES");
+    else ml_set_status("IR FILES READY");
+    return;
+  }
+  if (ml_state == 3) {
+    if (ml_len >= ML_WAVCAP) { ml_state = 0; ml_parse_wav(); return; }
+    int want = 16384;
+    int r = vibe_media_read(ml_path, (uint64_t)ml_len, ml_buf + ml_len, want);
+    if (r == VIBE_MEDIA_PENDING) return;
+    if (r < 0) { ml_state = 0; ml_set_status("IR READ ERR"); return; }
+    if (r == 0) { ml_state = 0; ml_parse_wav(); return; }
+    ml_len += r;
+    return;
+  }
+}
 static void ipar_defaults(void)
 {
   static const uint8_t gen[7] = { 120, 52, 0, 0, 0, 0, 0 };
@@ -280,6 +485,8 @@ static int slot_param(int pg, int slot)
   static const int8_t M3[4] = { P_SATDRIVE, P_SATTONE, P_SATMIX, P_SATMODE };   /* EXT bank 3: saturation algorithms */
   if (pg == 6 && bank_[pg] == 2) return M2[slot];
   if (pg == 6 && bank_[pg] == 3) return M3[slot];
+  static const int8_t M4[4] = { -4, P_IRGAIN, -5, P_INSLOT };   /* EXT bank 4: media IR loader */
+  if (pg == 6 && bank_[pg] == 4) return M4[slot];
   return bank_[pg] ? M1[pg][slot] : M[pg][slot];
 }
 static const char *slot_name(int pg, int slot, char *buf)
@@ -288,6 +495,8 @@ static const char *slot_name(int pg, int slot, char *buf)
   if (p == -1) { scat(buf, IPAR_NAMES[ipar_bank + slot - 1]); return buf; }
   if (p == -2) { scat(buf, "CH TIMBRE"); return buf; }
   if (p == -3) { scat(buf, "SO INST"); return buf; }
+  if (p == -4) { scat(buf, "IR FILE"); return buf; }
+  if (p == -5) { scat(buf, "SOURCE"); return buf; }
   scat(buf, PARAMS[p].name);
   return buf;
 }
@@ -295,6 +504,8 @@ static float slot_norm(int pg, int slot)
 {
   int p = slot_param(pg, slot);
   if (p == -1) return ipar_f[(int)(pget(P_SOINST) + 0.5f)][ipar_bank + slot - 1];
+  if (p == -4) return ml_nf > 1 ? (float)ml_file / (float)(ml_nf - 1) : 0.0f;
+  if (p == -5) return ml_nsrc > 1 ? (float)ml_src / (float)(ml_nsrc - 1) : 0.0f;
   if (p < 0) p = p == -2 ? P_CHINST : P_SOINST;
   const vibe_param *d = &PARAMS[p];
   return (pget(p) - d->min) / (d->max - d->min);
@@ -310,9 +521,27 @@ static void slot_value_text(int pg, int slot, char *buf)
   }
   if (p == -2) { scat(buf, drone_chord_inst_name[(int)(pget(P_CHINST) + 0.5f)]); return; }
   if (p == -3) { scat(buf, drone_solo_inst_name[(int)(pget(P_SOINST) + 0.5f)]); return; }
+  if (p == -4) {
+    if (ml_nf == 0) { scat(buf, "-"); return; }
+    char n1[8], n2[8], tn[20];
+    vg_itoa(ml_file + 1, n1); vg_itoa(ml_nf, n2);
+    int i = 0; while (ml_files[ml_file][i] && i < 11) { tn[i] = ml_files[ml_file][i]; i++; } tn[i] = 0;
+    scat(buf, n1); scat2(buf, "/"); scat2(buf, n2); scat2(buf, " "); scat2(buf, tn);
+    return;
+  }
+  if (p == -5) {
+    if (ml_nsrc == 0) { scat(buf, "-"); return; }
+    const char *lb = ml_src_label[ml_src][0] ? ml_src_label[ml_src] : ml_src_key[ml_src];
+    int i = 0; while (lb[i] && i < 24) { buf[i] = lb[i]; i++; } buf[i] = 0;
+    return;
+  }
   const vibe_param *d = &PARAMS[p];
   float v = pget(p);
-  if (d->steps > 0 && d->choices) { scat(buf, d->choices[(int)(v - d->min + 0.5f)]); return; }
+  if (d->steps > 0 && d->choices) {
+    const char *cs = d->choices[(int)(v - d->min + 0.5f)];
+    int i = 0; while (cs[i] && i < 14) { buf[i] = cs[i]; i++; } buf[i] = 0;
+    return;
+  }
   float range = d->max - d->min;
   if (range >= 100.0f) vg_ftoa(v, 0, buf);
   else if (range >= 1.0f) vg_ftoa(v, 2, buf);
@@ -330,6 +559,8 @@ static void enc_turn(int pg, int slot, float detents)
     save_dirty = 1;
     return;
   }
+  if (p == -4) { if (ml_nf > 0) { int n = ml_nf; ml_file = (ml_file + det_steps(detents)) % n; if (ml_file < 0) ml_file += n; } return; }
+  if (p == -5) { if (ml_nsrc > 0) { int n = ml_nsrc; ml_src = (ml_src + det_steps(detents)) % n; if (ml_src < 0) ml_src += n; ml_state = 2; ml_nf = 0; } return; }
   if (p == -2) { pset(P_CHINST, (float)cycle_skip((int)(pget(P_CHINST) + 0.5f), det_steps(detents), DRONE_NCHORD_INST, 0)); return; }
   if (p == -3) {
     pset(P_SOINST, (float)cycle_skip((int)(pget(P_SOINST) + 0.5f), det_steps(detents), DRONE_NSOLO_INST, 1));
@@ -338,10 +569,12 @@ static void enc_turn(int pg, int slot, float detents)
   }
   if (PARAMS[p].steps > 0) adj_choice(p, det_steps(detents));
   else adj(p, detents);
+  if (p == P_IRGAIN && ml_raw_len > 0) ml_republish();
   if (p == P_FUND) fund_c = (int)(pget(P_FUND) + 0.5f);
   if (p == P_STRUCT) struct_c = (int)(pget(P_STRUCT) + 0.5f);
   if (p == P_INLVL && pget(P_INLVL) > 0.0f && !in_req_done) { vibe_request(VIBE_REQ_AUDIO_INPUT); in_req_done = 1; }
 }
+static const char *const FCAP_EXT4[6] = { "LOAD", "RESCAN", "USER IR", "CLEAR", "IR>", "BANK" };
 static const char *const FCAP[7][6] = {
   { "SUBDIV", "DUO", "GLIDE", "CAB CH", "CAB SO", "INPUT" },
   { "CH-", "CH+", "SO-", "SO+", "CAB CH", "CAB SO" },
@@ -408,7 +641,7 @@ static void fkey_action(int pg, int f)
     else if (f == 5) bank_[pg] = !bank_[pg];
     break;
   default: /* EXT */
-    if (f == 5) bank_[pg] = (bank_[pg] + 1) % 4;
+    if (f == 5) bank_[pg] = (bank_[pg] + 1) % 5;
     else if (!bank_[pg]) {
       if (f == 0) {
         if (pget(P_INLVL) > 0.01f) { in_prev = pget(P_INLVL); pset(P_INLVL, 0); }
@@ -417,6 +650,12 @@ static void fkey_action(int pg, int f)
       else if (f == 2) tog(P_MODDEP, 0.0f, 0.6f);
       else if (f == 3) tog(P_SHIM, 0.0f, 0.5f);
       else if (f == 4) tog(P_GRAN, 0.0f, 0.45f);
+    } else if (bank_[pg] == 4) {
+      if (f == 0) ml_start_load();
+      else if (f == 1) { ml_state = 1; ml_nsrc = 0; }
+      else if (f == 2) pset(P_INSLOT, 6.0f);
+      else if (f == 3) fx_ir_publish(ml_raw, 0);
+      else if (f == 4) adj_choice(P_INSLOT, 1);
     } else {
       if (f == 0) adj_choice(P_INSLOT, 1);
       else if (f == 1) { float v = pget(P_WAHRATE); pset(P_WAHRATE, v < 0.6f ? 0.8f : v < 1.2f ? 1.6f : v < 2.4f ? 3.2f : 0.4f); }
@@ -448,6 +687,8 @@ void vibe_on_init(float sr)
   store_load();
   fx_init(sr);
   s2_init(sr);
+  ml_state = 1;   /* fetch media sources on the first draw pump */
+  { char dp[64]; int dpad, dx, dy; vibe_media_dropped(dp, (int)sizeof dp, &dpad, &dx, &dy); }   /* enable drag-&-drop IR files */
   vibe_input_mode(0, VIBE_IN_LINE);
   vibe_input_mode(1, VIBE_IN_LINE);
   vibe_input_link(0);
@@ -470,6 +711,7 @@ static void mirror_solo_key(int midi)
 }
 void vibe_on_event(const vibe_event *e)
 {
+  ml_pump();
   int id, fr = vf_event(e, &id);
   if (fr == VF_CHANGED) { ipar_touch(); save_dirty = 1; return; }
   if (fr == VF_PRESS || fr == VF_MOVED) return;
@@ -581,6 +823,17 @@ void vibe_on_event(const vibe_event *e)
       if (y >= 40 && y < 68) {
         int t = (x - 8) / 66;
         if (t >= 0 && t < 7) page = t;
+      }
+    }
+    return;
+  case VIBE_EV_MEDIA:
+    if (e->id == VIBE_MEDIA_EV_SOURCES) { ml_state = 1; ml_nsrc = 0; }
+    else if (e->id == VIBE_MEDIA_EV_DROPPED) {
+      char p[1024]; int pad, dx, dy;
+      if (vibe_media_dropped(p, (int)sizeof p, &pad, &dx, &dy) == 1) {
+        int i = 0; while (p[i] && i < 1023) { ml_path[i] = p[i]; i++; } ml_path[i] = 0;
+        ml_len = 0; ml_state = 3;
+        ml_set_status("IR DROPPED LOADING");
       }
     }
     return;
@@ -859,13 +1112,14 @@ static const char *const HELP_CHORD[] = { "ENC 1", "fundamental (engages)", "ENC
 static const char *const HELP_SOLO[] = { "ENC 1", "solo octave", "ENC 2-4", "timbre panel (TONE..)", "F5", "panel bank >", "F1 / F2", "glide / duophonic", "OCT -/+", "solo octave", "F6 / SHIFT+B", "solo B timbre", "KEYS RIGHT / MIDI CH2", "play Solo B", "KEYS LEFT", "Solo A notes", "RETURN", "play page" };
 static const char *const HELP_FX[] = { "ENC 1", "amp saturation", "ENC 2 / 3", "chord / solo reverb", "ENC 4 + F6 bank", "reverb size / damp", "F1", "solo delay on/off", "F5", "reverb size presets", "RETURN", "play page" };
 static const char *const HELP_DRONE[] = { "ENC 1-4", "detune, tremolo, fb fade", "F6 BANK", "air, sub, pans", "F4 / chord key", "engage structure", "GENERATIVE", "slow drift evolves the held chord", "RETURN", "play page" };
-static const char *const HELP_EXT[] = { "ENC 1", "audio-in level (IN 1/2)", "ENC 2-4", "wah, shimmer, granular amount", "F6 BANK", "bank2 granular, bank3 saturation algorithms", "F1", "input on/off", "DATA", "input IR cabinet", "RETURN", "play page" };
+static const char *const HELP_EXT[] = { "ENC 1", "audio-in level (IN 1/2)", "ENC 2-4", "wah, shimmer, granular amount", "F6 BANK", "banks: input/FX, granular, saturation, IR loader", "F1", "input on/off", "DATA", "input IR cabinet", "RETURN", "play page" };
 static const char *const *const HELP_PAGES[7] = { HELP_PLAY, HELP_SOUND, HELP_CHORD, HELP_SOLO, HELP_FX, HELP_DRONE, HELP_EXT };
 static const int HELP_N[7] = { 9, 7, 8, 9, 6, 5, 6 };
 
 void vibe_on_draw(uint16_t *fb)
 {
   (void)fb;
+  ml_pump();
   if (save_dirty && vibe_frames() - last_save_fr > (uint64_t)(2.0f * SR) && SR > 0) store_save();
   if (help_on) {
     vg_controls(PAGE_NAMES[page], HELP_PAGES[page], HELP_N[page]);
@@ -928,18 +1182,18 @@ void vibe_on_draw(uint16_t *fb)
         else c = (k - 12 == bkey_c && !bmut_c) ? 0x2FD5B5 : 0x0E2422;
         vg_rect(x, 210, 15, 26, c);
       }
-      vg_text("PADS: CHORD   KEYS: SOLO A | SOLO B", 12, 240, VG_SMALL, 0x8A8A96, VG_LEFT);
+      vg_text(page == 6 && bank_[6] == 4 ? ml_status : "PADS: CHORD   KEYS: SOLO A | SOLO B", 12, 240, VG_SMALL, page == 6 && bank_[6] == 4 ? 0xFF8A1F : 0x8A8A96, VG_LEFT);
     }
     /* F-key captions row (host also labels the buttons) */
     for (int f = 0; f < 6; f++) {
       int x = 8 + f * 78;
       vg_round(x, 254, 74, 26, 4, 0x17181F);
-      vg_text(FCAP[page][f], x + 37, 259, VG_BOLD, 0xC8C8D2, VG_CENTER);
+      vg_text(page == 6 && bank_[6] == 4 ? FCAP_EXT4[f] : FCAP[page][f], x + 37, 259, VG_BOLD, 0xC8C8D2, VG_CENTER);
     }
   }
   vibe_label(VB_K1, "SOUND"); vibe_label(VB_K2, "CHORD"); vibe_label(VB_K3, "SOLO");
   vibe_label(VB_K4, "FX"); vibe_label(VB_K5, "DRONE"); vibe_label(VB_K6, "EXT");
-  for (int f = 0; f < 6; f++) vibe_label(VB_F1 + f, FCAP[page][f]);
+  for (int f = 0; f < 6; f++) vibe_label(VB_F1 + f, page == 6 && bank_[6] == 4 ? FCAP_EXT4[f] : FCAP[page][f]);
   for (int p = 0; p < 12; p++)
     vibe_led_pad(p, 0xFF8A1F, p == fund_c && !chmut_c ? 0.9f : 0.05f);
   vibe_led_pad(12, 0xFF8A1F, 0.15f);
