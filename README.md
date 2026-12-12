@@ -2,21 +2,25 @@
 
 A drone/doom instrument for the VIBE FM (plugin, browser and hardware — one
 `.wasm`), ported natively from the M-VAVE FM-1 firmware of the same name.
-Two instruments in one box, played on a split keyboard:
+Three instruments in one box: the chord on the pads, two solos split across
+the keyboard:
 
-- **Chord side (low keys):** 12 fundamentals, 36 chord structures. The
-  fundamental key never changes the structure; a structure chosen with DATA
-  is *staged* and engages on the next chord key. 9 chord timbres
-  (SLUDGE, E.BASS, PAD, FUZZ GTR, ORG PAD, BLACK ONE, LIFE METAL, STONER,
-  FUNERAL), always with a sub-bass oscillator at f/2 or f/4 underneath.
-- **Solo side (high keys):** a sustaining lead in its own register that chord
-  changes never retune. 12 instruments (HARP … MDB CLEAN), duophonic, hit or
-  slide, each with its own saved timbre panel (TONE/DRIVE/DETUNE/VIB/AM/
-  BREATH/FORMANT). A second, independent **Solo B** instrument (6 timbres:
-  BOW BASS, REED, FUZZ LEAD, PLUCK, ORGAN 2, WHALE) plays from MIDI channel 2
-  or SHIFT+pads.
-- Pressing the same key again fades that side out; any key on the side fades
-  it back in. Boot is silent until the first key on each side.
+- **Chord (pads 0–11):** 12 fundamentals, 36 chord structures. A pad never
+  changes the structure; a structure chosen with DATA is *staged* and engages
+  on the next chord pad (or pad 12). 9 chord timbres (SLUDGE, E.BASS, PAD,
+  FUZZ GTR, ORG PAD, BLACK ONE, LIFE METAL, STONER, FUNERAL), always with a
+  sub-bass oscillator at f/2 or f/4 underneath. Pads 12–15: engage structure,
+  sub division, chord cabinet, chord mute.
+- **Solo A (keyboard left 12 keys):** a sustaining lead in its own register
+  that chord changes never retune. 12 instruments (HARP … MDB CLEAN),
+  duophonic, hit or slide, each with its own saved timbre panel
+  (TONE/DRIVE/DETUNE/VIB/AM/BREATH/FORMANT).
+- **Solo B (keyboard right 13 keys, or MIDI channel 2):** a second,
+  independent solo instrument (6 timbres: BOW BASS, REED, FUZZ LEAD, PLUCK,
+  ORGAN 2, WHALE).
+- Pressing the same key/pad again fades that side out; any key/pad on the
+  side fades it back in. Boot is silent until the first trigger on each side.
+  (DAW/MIDI channel 1 keeps the FM-1 split: low notes = chord, high = Solo A.)
 
 ## Sound
 
@@ -43,7 +47,7 @@ K1–K6: SOUND · CHORD · SOLO · FX · DRONE · EXT. Encoders 1–4 are the fo
 values on screen; A = chord timbre, B = solo instrument (SHIFT+B = Solo B),
 DATA = staged structure. HOME shows the controls of the open page, RETURN
 returns to PLAY. SHIFT+K1–K6 (or locked with SHIFT+RETURN) play scale notes
-on the solo side. Pads 0–11 are chord fundamentals, 12–15 solo notes.
+on Solo A. Pads are the chord side (see above); the keyboard is the two solos.
 Everything is also a DAW-automatable parameter, reachable with FOCUS
 (hold ENTER 0.6 s) and by touch.
 

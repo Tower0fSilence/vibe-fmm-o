@@ -2,12 +2,13 @@
  * native. Engine (engine/drone.c) unchanged in spirit; this file is the Vibe
  * shell: parameters, pages, events, two-flow audio glue, audio-in + extra FX.
  *
- * Split keyboard (as on FM-1): notes below C3/48 pick the chord fundamental
- * (structure unchanged by the key itself; a staged structure engages on the
- * chord trigger), notes from 48 up play the sustaining solo (own register,
- * duophonic hit or slide). Same key again fades that side out. Boot is silent
- * until the first key on each side. Pads 0-11 = fundamentals, 12-15 = solo
- * notes. SHIFT+K1-K6 (or locked) play scale degrees on the solo side. */
+ * Layout: the chord lives on the pads (0-11 fundamentals, 12 engage /
+ * 13 subdiv / 14 cabinet / 15 mute); the keyboard splits into two solo
+ * sections (left 12 keys = Solo A, right 13 = Solo B). Same key/pad again
+ * fades that side out; a staged structure engages on the next chord pad.
+ * Boot is silent until the first key/pad on each side. DAW/MIDI ch1 keeps
+ * the FM-1 split (low = chord, high = Solo A); MIDI ch2 = Solo B.
+ * SHIFT+K1-K6 (or locked) play scale degrees on Solo A. */
 #include "vibe.h"
 #include "vibe_dsp.h"
 #include "vibe_gfx.h"
@@ -114,6 +115,7 @@ static float in_prev = 0.5f, dly_prev = 0.283f;
 static vibe_scale_info sc_info;
 /* display mirrors (audio state is authoritative; these only feed LEDs/text) */
 static int fund_c, struct_c, applied_c = -1, chmut_c = 1, somut_c = 1, last_solo_midi = -1, pad_held[16];
+static int akey_c = -1, bkey_c = -1, bmut_c;
 
 static float pget(int p) { return vibe_param_get(p); }
 static void pset(int p, float v)
@@ -159,7 +161,7 @@ static void tog(int p, float offv, float onv)
 static void ipar_touch(void) { VIBE_RELEASE(); ipar_req++; }
 
 /* note/command queue to the audio flow (one writer: events; one reader: audio) */
-enum { Q_NOTEON = 1, Q_NOTEOFF, Q_PADON, Q_PADOFF, Q_ENGAGE, Q_ALLMUTE, Q_SOMUTE, Q_S2ON, Q_S2OFF, Q_S2KEY };
+enum { Q_NOTEON = 1, Q_NOTEOFF, Q_PADON, Q_PADOFF, Q_ENGAGE, Q_ALLMUTE, Q_SOMUTE, Q_S2ON, Q_S2OFF, Q_S2KEY, Q_KEYON, Q_CHMUTE };
 static const int PAD_SOLO[4] = { 0, 4, 7, 12 };
 typedef struct { uint8_t type, id; float val; } qev_t;
 #define QN 64
@@ -492,26 +494,45 @@ void vibe_on_event(const vibe_event *e)
     if (e->id == VB_STOP) { queue_ev(Q_ALLMUTE, 0, 0); chmut_c = 1; somut_c = 1; return; }
     return;
   case VIBE_EV_NOTE:
+    if (e->midi[1] == VIBE_NOTE_KEYS) { /* physical keyboard: left 12 = Solo A, right 13 = Solo B (chord lives on the pads) */
+      if (e->down) {
+        queue_ev(Q_KEYON, e->id, e->value);
+        if (e->id < 48) {
+          int k = e->id - 36; if (k < 0) k = 0; if (k > 11) k = 11;
+          akey_c = k; somut_c = 0;
+        } else {
+          int k = e->id - 48; if (k < 0) k = 0; if (k > 12) k = 12;
+          if (k == bkey_c && !bmut_c) bmut_c = 1;
+          else { bkey_c = k; bmut_c = 0; }
+        }
+      }
+      return; /* key-up: sustain concept (same key fades out), ignored */
+    }
     if (e->midi[0] == 1) { /* MIDI channel 2 = SOLO B */
       queue_ev(e->down ? Q_S2ON : Q_S2OFF, e->id, e->value);
+      if (e->down) bmut_c = 0;
       return;
     }
-    if (1) {
-      if (e->id < 48) {
-        if (e->down) { mirror_chord_key(e->id - 36); queue_ev(Q_NOTEON, e->id, e->value); }
-      } else {
-        if (e->down) { mirror_solo_key(e->id); queue_ev(Q_NOTEON, e->id, e->value); }
-        else queue_ev(Q_NOTEOFF, e->id, 0);
-      }
+    /* DAW / MIDI ch1: FM-1 split (low = chord fundamental, high = Solo A) */
+    if (e->id < 48) {
+      if (e->down) { mirror_chord_key(e->id - 36); queue_ev(Q_NOTEON, e->id, e->value); }
+    } else {
+      if (e->down) {
+        mirror_solo_key(e->id);
+        int k = e->id - 48; akey_c = k < 0 ? 0 : k > 11 ? 11 : k;
+        queue_ev(Q_NOTEON, e->id, e->value);
+      } else queue_ev(Q_NOTEOFF, e->id, 0);
     }
     return;
   case VIBE_EV_PAD:
     if (e->id < 16) {
       pad_held[e->id] = e->down ? 1 : 0;
       if (e->down) {
-        if (e->id < 12) mirror_chord_key(e->id);
-        if (shift_c && e->id >= 12) queue_ev(Q_S2KEY, e->id, e->value > 0 ? e->value : 0.8f);
-        else queue_ev(Q_PADON, e->id, e->value > 0 ? e->value : 0.8f);
+        if (e->id < 12) { mirror_chord_key(e->id); queue_ev(Q_PADON, e->id, e->value > 0 ? e->value : 0.8f); }
+        else if (e->id == 12) queue_ev(Q_ENGAGE, 0, 0);
+        else if (e->id == 13) tog(P_SUBDIV, 1, 2);
+        else if (e->id == 14) adj_choice(P_CABCH, 1);
+        else if (e->id == 15) { queue_ev(Q_CHMUTE, 0, 0); chmut_c = !chmut_c; }
       } else queue_ev(Q_PADOFF, e->id, 0);
     }
     return;
@@ -598,7 +619,12 @@ static void a_apply_ipar(int inst)
   }
   drone_set_solo_params(b);
 }
-static int s2_pad_midi[4] = { -1, -1, -1, -1 };
+static int b_last = -1, b_muted;
+static void a_s2_key(int midi, float vel)   /* physical-key Solo B: same key again fades it out */
+{
+  if (midi == b_last && !b_muted) { b_muted = 1; s2_note_off(midi); }
+  else { b_last = midi; b_muted = 0; s2_note_on(midi, vel); }
+}
 static void a_dispatch(const qev_t *q)
 {
   switch (q->type) {
@@ -611,15 +637,9 @@ static void a_dispatch(const qev_t *q)
     break;
   case Q_PADON:
     if (q->id < 12) a_chord_trigger(q->id);
-    else a_solo_key(PAD_SOLO[q->id - 12]);
     break;
   case Q_PADOFF:
-    if (q->id >= 12) {
-      int slot = q->id - 12;
-      if (s2_pad_midi[slot] >= 0) { s2_note_off(s2_pad_midi[slot]); s2_pad_midi[slot] = -1; }
-      else drone_solo_note_off(PAD_SOLO[slot]);
-    }
-    break;
+    break; /* pads 12-15 are momentary chord functions; chord sustains */
   case Q_ENGAGE:
     a_engage();
     break;
@@ -633,19 +653,32 @@ static void a_dispatch(const qev_t *q)
     else { a_somut = 0; drone_set_solo_mute(0); }
     break;
   case Q_S2ON:
+    b_last = q->id; b_muted = 0;
     s2_note_on(q->id, q->val);
     break;
   case Q_S2OFF:
     s2_note_off(q->id);
     break;
-  case Q_S2KEY: {
+  case Q_S2KEY: { /* legacy shift+pad path (no longer queued from pads) */
     int oct = (int)(vibe_param_get(P_SOLOCT) + 0.5f);
     int slot = q->id - 12;
-    int midi = 59 + PAD_SOLO[slot] + 12 * oct;
-    s2_pad_midi[slot] = midi;
-    s2_note_on(midi, q->val);
+    if (slot >= 0 && slot < 4) a_s2_key(59 + PAD_SOLO[slot] + 12 * oct, q->val);
     break;
   }
+  case Q_KEYON: /* physical keyboard: <48 Solo A key, >=48 Solo B key */
+    if (q->id < 48) {
+      int k = q->id - 36; if (k < 0) k = 0; if (k > 11) k = 11;
+      a_solo_key(k);
+    } else {
+      int k = q->id - 48; if (k < 0) k = 0; if (k > 12) k = 12;
+      int oct = (int)(vibe_param_get(P_SOLOCT) + 0.5f);
+      a_s2_key(59 + k + 12 * oct, q->val);
+    }
+    break;
+  case Q_CHMUTE:
+    if (!a_chmut) { a_chmut = 1; drone_set_chord_mute(1); }
+    else { a_engage(); a_chmut = 0; drone_set_chord_mute(0); }
+    break;
   default:
     break;
   }
@@ -771,10 +804,10 @@ void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
 }
 
 /* -------------------------------------------------------------------- draw */
-static const char *const HELP_PLAY[] = { "KEYS <C3", "chord fundamental", "KEYS >=C3 / MIDI", "solo note", "PADS 0-11", "fundamentals", "PADS 12-15", "solo notes C E G C", "SAME KEY", "fade that side out", "DATA", "stage structure", "A / B", "chord timbre / solo inst", "SHIFT+K1-K6", "scale solo notes", "HOME", "this overview" };
+static const char *const HELP_PLAY[] = { "KEYS LEFT 12", "Solo A notes", "KEYS RIGHT 13", "Solo B notes", "PADS 0-11", "chord fundamentals", "PADS 12-15", "engage / subdiv / cab / mute", "SAME KEY OR PAD", "fade that side out", "DATA", "stage structure (a pad engages)", "A / B", "chord timbre / Solo A", "SHIFT+K1-K6", "Solo A scale notes", "HOME", "this overview" };
 static const char *const HELP_SOUND[] = { "ENC 1 / A", "chord timbre", "ENC 2 / B", "solo instrument", "ENC 3 / 4", "chord / solo cabinet IR", "DATA", "stage structure", "F1-F4", "cycle timbres", "KEYS", "play (split keyboard)", "RETURN", "play page" };
 static const char *const HELP_CHORD[] = { "ENC 1", "fundamental (engages)", "ENC 2 / DATA", "structure (staged)", "ENGAGE (F4 / key)", "apply structure", "ENC 3", "sub-bass level", "ENC 4", "detune spread", "F1", "sub f/2 - f/4", "KEYS <C3", "fundamentals", "RETURN", "play page" };
-static const char *const HELP_SOLO[] = { "ENC 1", "solo octave", "ENC 2-4", "timbre panel (TONE..)", "F5", "panel bank >", "F1 / F2", "glide / duophonic", "OCT -/+", "solo octave", "F6 / SHIFT+B", "solo B timbre", "MIDI CH2 / SHIFT+PADS", "play solo B", "KEYS >=C3", "solo notes", "RETURN", "play page" };
+static const char *const HELP_SOLO[] = { "ENC 1", "solo octave", "ENC 2-4", "timbre panel (TONE..)", "F5", "panel bank >", "F1 / F2", "glide / duophonic", "OCT -/+", "solo octave", "F6 / SHIFT+B", "solo B timbre", "KEYS RIGHT / MIDI CH2", "play Solo B", "KEYS LEFT", "Solo A notes", "RETURN", "play page" };
 static const char *const HELP_FX[] = { "ENC 1", "amp saturation", "ENC 2 / 3", "chord / solo reverb", "ENC 4 + F6 bank", "reverb size / damp", "F1", "solo delay on/off", "F5", "reverb size presets", "RETURN", "play page" };
 static const char *const HELP_DRONE[] = { "ENC 1-4", "detune, tremolo, fb fade", "F6 BANK", "air, sub, pans", "F4 / chord key", "engage structure", "GENERATIVE", "slow drift evolves the held chord", "RETURN", "play page" };
 static const char *const HELP_EXT[] = { "ENC 1", "audio-in level (IN 1/2)", "ENC 2-4", "wah, shimmer, granular", "F6 BANK", "IR mix, mod filter, vibrato, reverse delay", "F1", "input on/off", "DATA", "input IR cabinet", "RETURN", "play page" };
@@ -828,34 +861,42 @@ void vibe_on_draw(uint16_t *fb)
       vg_rect(x, 168, (int)(100.0f * n01), 10, 0xFF8A1F);
       vibe_led_ring(VE_1 + s, n01, PARAMS[slot_param(page, s) >= 0 ? slot_param(page, s) : P_MASTER].min < 0.0f ? 1 : 0);
     }
-    /* split-keyboard strip: 12 chord keys (orange) | 13 solo keys (blue) */
+    /* pads = chord (12 fundamentals + engage/subdiv/cab/mute); keyboard = Solo A | Solo B */
     {
-      int sidx = last_solo_midi >= 48 ? last_solo_midi - 48 : -1;
+      for (int p = 0; p < 16; p++) {
+        int x = 12 + p * 29;
+        uint32_t c;
+        if (p < 12) c = (p == fund_c && !chmut_c) ? 0xFF8A1F : 0x3A2410;
+        else if (p == 13) c = (int)(pget(P_SUBDIV) + 0.5f) == 2 ? 0xFF8A1F : 0x2A2D35;
+        else if (p == 15) c = chmut_c ? 0x3A1A1A : 0x1E4A2E;
+        else c = 0x2A2D35;
+        vg_rect(x, 186, 26, 16, c);
+      }
       for (int k = 0; k < 25; k++) {
         int x = 12 + k * 18;
         uint32_t c;
-        if (k < 12) c = (k == fund_c && !chmut_c) ? 0xFF8A1F : 0x4A2E12;
-        else c = (k - 12 == sidx && !somut_c) ? 0x3FA9F5 : 0x14202E;
-        vg_rect(x, 192, 15, 32, c);
+        if (k < 12) c = (k == akey_c && !somut_c) ? 0x3FA9F5 : 0x14202E;
+        else c = (k - 12 == bkey_c && !bmut_c) ? 0x2FD5B5 : 0x0E2422;
+        vg_rect(x, 210, 15, 26, c);
       }
-      vg_text("CHORD KEYS", 12, 228, VG_SMALL, 0xC77B3A, VG_LEFT);
-      vg_text("SOLO KEYS", 468, 228, VG_SMALL, 0x5B93C4, VG_RIGHT);
+      vg_text("PADS: CHORD   KEYS: SOLO A | SOLO B", 12, 240, VG_SMALL, 0x8A8A96, VG_LEFT);
     }
     /* F-key captions row (host also labels the buttons) */
     for (int f = 0; f < 6; f++) {
       int x = 8 + f * 78;
-      vg_round(x, 248, 74, 28, 4, 0x17181F);
-      vg_text(FCAP[page][f], x + 37, 254, VG_BOLD, 0xC8C8D2, VG_CENTER);
+      vg_round(x, 254, 74, 26, 4, 0x17181F);
+      vg_text(FCAP[page][f], x + 37, 259, VG_BOLD, 0xC8C8D2, VG_CENTER);
     }
-    vg_text("A chord timbre   B solo inst   DATA structure", 12, 182, VG_SMALL, 0x6E6E7A, VG_LEFT);
   }
   vibe_label(VB_K1, "SOUND"); vibe_label(VB_K2, "CHORD"); vibe_label(VB_K3, "SOLO");
   vibe_label(VB_K4, "FX"); vibe_label(VB_K5, "DRONE"); vibe_label(VB_K6, "EXT");
   for (int f = 0; f < 6; f++) vibe_label(VB_F1 + f, FCAP[page][f]);
   for (int p = 0; p < 12; p++)
     vibe_led_pad(p, 0xFF8A1F, p == fund_c && !chmut_c ? 0.9f : 0.05f);
-  for (int p = 12; p < 16; p++)
-    vibe_led_pad(p, 0x4FC3FF, pad_held[p] ? 0.9f : 0.05f);
+  vibe_led_pad(12, 0xFF8A1F, 0.15f);
+  vibe_led_pad(13, 0xFF8A1F, (int)(pget(P_SUBDIV) + 0.5f) == 2 ? 0.85f : 0.12f);
+  vibe_led_pad(14, 0xFF8A1F, 0.12f);
+  vibe_led_pad(15, 0x38D977, chmut_c ? 0.06f : 0.85f);
   vf_begin();
   if (page == 3) {
     int cur = (int)(pget(P_SOINST) + 0.5f);
@@ -865,6 +906,6 @@ void vibe_on_draw(uint16_t *fb)
   } else {
     for (int s = 0; s < 4; s++) vf_encoder(VE_1 + s, 16 + s * 116, 112, 100, 66);
   }
-  for (int f = 0; f < 6; f++) vf_key(VB_F1 + f, 8 + f * 78, 248, 74, 28);
+  for (int f = 0; f < 6; f++) vf_key(VB_F1 + f, 8 + f * 78, 254, 74, 26);
   vf_end(0xFF8A1F);
 }
