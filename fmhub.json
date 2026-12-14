@@ -1,5 +1,5 @@
 {
-  "what": "Drone/doom instrument: chord stack on the pads, two solo keyboards, sampled attacks, real cabinet IRs (load your own WAV IRs), granular/shimmer reverb and oversampled fuzz - generative chords that evolve for minutes.",
+  "what": "Drone/doom instrument for VIBE FM: a chord stack on the pads and two solo keyboards, sampled attacks, loadable WAV cabinet IRs, granular and shimmer reverbs, oversampled fuzz - and generative drift so a held chord never sits still.",
   "displayname": "FMM-O)))",
   "author": "Tower0fSilence",
   "kinds": ["synth", "chords"],
@@ -7,5 +7,5 @@
   "cheat": "https://tower0fsilence.github.io/vibe-fmm-o/firmware/vibe-fmm-o.cheat.html",
   "image": "docs/card.png",
   "color": "#FF8A1F",
-  "sounds": "CC0: EBow guitar loop (Freesound 545877) and Jester Dyne cabinet IRs; public domain: wavebase attack recordings"
+  "sounds": "CC0: EBow guitar loop (Freesound 545877 by spurioustransients) and Jester Dyne Brutal Pack cabinet IRs; public domain: cluesurf/wavebase guitar/bass attacks; CC0: VSCO 2 CE cello, clarinet, bassoon and harp attacks"
 }
